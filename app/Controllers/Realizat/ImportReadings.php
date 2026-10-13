@@ -172,7 +172,7 @@ class ImportReadings extends BaseController
 				//->aggregates('sum');
 				
 		$column8 = $this->createGridColumn('error','Eroare',80);
-		$column8->template("<div class=\"text-danger\">#=(data.error == '' && data.incompleteData == 1) ? 'Date Incomplete' : error#</div>");
+		$column8->template("#=(error=='se suprascrie') ? '<span class=\"text-warning\" style=\"font-weight:bold\">se suprascrie</span>' : ('<div class=\"text-danger\">'+((data.error == '' && data.incompleteData == 1) ? 'Date Incomplete' : error)+'</div>')#");
 		//->template("#=(data.error =='POD nou') ? ('<button class=\"k-button k-button-solid-primary k-rounded-md\" onClick=createPODDialog(\"'+ data.customer_name.replace(/\s/g, '_') +'\",\"'+ pod.trim() +'\");>'+data.error+'</button>') : ((data.error.startsWith('Consum facturat')) ? '<a class=\"k-button k-button-solid-error k-rounded-md a-btn \" target=\"_blank\" href=\"' + window.location.origin +'/PdfInvoice?invoiceId='+data.error.slice(16)+'\">Verifica</a>' : data.error) #");
 			 
 		$this->grid->height(550)
@@ -1136,7 +1136,7 @@ class ImportReadings extends BaseController
 	}
 	private function cleanString($str)
 	{
-		return str_replace( array( '\'', '"', '\b' , '\n', '\r', '\t', '\Z','\\','%','_','\0'), '', $str ?? '');
+		return str_replace( array( '`', '\'', '"', '\b' , '\n', '\r', '\t', '\Z','\\','%','_','\0'), '', $str ?? '');
 	}
 
 	private function initSQLValuesString()
@@ -1148,7 +1148,7 @@ class ImportReadings extends BaseController
 	private function addSQLValuesString($distributor_name, $reading_datetime, $curve_name, $curve_type, $actual_ea, $customer_name, $customer_code,$customer_id,$curve_id, $error)
 	{
 		
-		if($this->importActualModel->isDuplicated($distributor_name,$curve_name,$reading_datetime)) return;
+		if($this->importActualModel->isDuplicated($distributor_name,$curve_name,$reading_datetime) && $error == '') $error = 'se suprascrie'; // date deja in baza -> se vor suprascrie la salvare (non-blocant)
 				
 		$distributor_name = $this->cleanString($distributor_name);
 		$curve_name = $this->cleanString($curve_name);

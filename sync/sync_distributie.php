@@ -27,6 +27,11 @@ job_begin('DEER');
 $GLOBALS['LOGFILE'] = __DIR__ . '/logs/distributie-' . date('Y-m-d') . '.log';
 $dryOnly = in_array('--dry', $argv, true);
 
+// Scrierea in actual_readings (ecranul ExportRaportOrar) a fost OPRITA la cererea clientului:
+// datele din API merg doar in customer_daily_readings (per-POD). actual_readings ramane alimentat
+// exclusiv de importul din fisier. Pune true doar daca se doreste reactivarea dual-write-ului.
+$WRITE_ACTUAL_READINGS = false;
+
 logline('=== sync distributie start' . ($dryOnly ? ' (DRY)' : '') . ' ===');
 
 // 0) health (no auth) — if the service itself is down, don't hammer auth
@@ -58,13 +63,14 @@ $rawDir = __DIR__ . '/rawapi/deer';
 foreach (glob("$rawDir/*.json.gz") as $f) if (@filemtime($f) < time() - 31 * 86400) @unlink($f);
 logline("raw arhivat: $rawDir/deer-$date.json.gz");
 
-// 3) aggregate: SUM wi_1_8_0 across devloc per (POD, timestamp)
+// 3) aggregate: SUM wi_1_8_0 across devloc per (POD, timestamp) — TOATE PODurile din feed
 $agg = [];                       // pod => [ 'Y-m-d H:i:s' => kWh_sum ]
-$podsSeen = []; $skipped = [];
+$podsSeen = [];                  // POD cu curba 1:1 -> merg SI in actual_readings
+$noCurve  = [];                  // POD fara curba 1:1 -> doar in customer_daily
 foreach ($meters as $m) {
     $pod = $m['pod'] ?? '';
-    if (!isset($map[$pod])) { $skipped[$pod] = true; continue; }   // POD nealocat local -> skip
-    $podsSeen[$pod] = true;
+    if ($pod === '') continue;
+    if (isset($map[$pod])) $podsSeen[$pod] = true; else $noCurve[$pod] = true;
     foreach (($m['readings'] ?? []) as $rd) {
         if (empty($rd['timeStamp'])) continue;
         // API-ul e aliniat DIRECT cu stocarea noastra (confirmat: valorile din mijlocul zilei se
@@ -74,14 +80,23 @@ foreach ($meters as $m) {
         $agg[$pod][$ts] = ($agg[$pod][$ts] ?? 0.0) + (float)($rd['wi_1_8_0'] ?? 0);
     }
 }
-logline('POD alocate cu date: ' . count($podsSeen) . ' | POD nealocate (skip): ' . count($skipped));
-if ($skipped) logline('  nealocate: ' . implode(',', array_slice(array_keys($skipped), 0, 20)) . (count($skipped) > 20 ? ' ...' : ''));
+// feed durabil: TOATE PODurile vazute in feed, pt raportul Sincronizari
+$allFeed = array_filter(array_map(fn($p) => preg_replace('/[^A-Za-z0-9]/', '', (string)$p),
+    array_keys($agg)));
+if ($allFeed) {
+    $vals = implode(',', array_map(fn($p) => sprintf("('%s','deer','%s','%s')", $p, $date, $date), $allFeed));
+    db()->query("INSERT INTO api_feed_pods (pod,source,first_seen,last_seen) VALUES $vals
+                 ON DUPLICATE KEY UPDATE first_seen=LEAST(first_seen,VALUES(first_seen)), last_seen=GREATEST(last_seen,VALUES(last_seen))");
+}
+logline('POD cu curba 1:1 (actual_readings): ' . count($podsSeen) . ' | POD fara curba (doar customer_daily): ' . count($noCurve));
+if ($noCurve) logline('  fara curba: ' . implode(',', array_slice(array_keys($noCurve), 0, 20)) . (count($noCurve) > 20 ? ' ...' : ''));
 
-// 4) build rows grouped by month-partition
+// 4) build rows grouped by month-partition (doar PODurile cu curba 1:1)
 $SUP = 1;
 $byMonth = [];                   // month(int) => ["(...)","(...)", ...]
 $rowsTotal = 0;
 foreach ($agg as $pod => $series) {
+    if (!isset($map[$pod])) continue;            // fara curba -> nu in actual_readings
     $cv = $map[$pod];
     foreach ($series as $ts => $kwh) {
         $mwh   = sprintf('%.8f', max(0.0, $kwh) / 1000.0);   // kWh -> MWh, consum activ >= 0
@@ -98,19 +113,33 @@ if ($dryOnly) {
     logline('=== dry done ==='); exit(0);
 }
 
-// 5) upsert into actual_readings_<month>, chunked
+// 5) upsert into actual_readings_<month>, chunked — OPRIT (vezi $WRITE_ACTUAL_READINGS)
 $written = 0;
-foreach ($byMonth as $mo => $vals) {
-    $tbl = 'actual_readings_' . $mo;
-    foreach (array_chunk($vals, 2000) as $chunk) {
-        $sql = "INSERT INTO $tbl (supplier_id,reading_datetime,customer_id,curve_id,actual_ea) VALUES "
-             . implode(',', $chunk)
-             . ' ON DUPLICATE KEY UPDATE actual_ea=VALUES(actual_ea)';
-        if (!db()->query($sql)) { logline("  ERR $tbl: " . db()->error); continue; }
-        $written += count($chunk);
+if ($WRITE_ACTUAL_READINGS) {
+    foreach ($byMonth as $mo => $vals) {
+        $tbl = 'actual_readings_' . $mo;
+        foreach (array_chunk($vals, 2000) as $chunk) {
+            // garda: nu suprascrie o valoare reala cu 0 (API DEER omite uneori 00:00 -> 0)
+            $sql = "INSERT INTO $tbl (supplier_id,reading_datetime,customer_id,curve_id,actual_ea) VALUES "
+                 . implode(',', $chunk)
+                 . ' ON DUPLICATE KEY UPDATE actual_ea=IF(VALUES(actual_ea)=0 AND actual_ea>0, actual_ea, VALUES(actual_ea))';
+            if (!db()->query($sql)) { logline("  ERR $tbl: " . db()->error); continue; }
+            $written += count($chunk);
+        }
+        logline("  $tbl: $written/" . $rowsTotal . ' scrise (cumulat)');
     }
-    logline("  $tbl: $written/" . $rowsTotal . ' scrise (cumulat)');
+} else {
+    logline('actual_readings: OPRIT (datele API merg doar in customer_daily_readings)');
 }
 api_pod_reads_record('distributie', $date, array_keys($podsSeen));   // acoperire zilnica
-logline("result: date=$date poduri=" . count($podsSeen) . " randuri_scrise=$written");
+
+// 6) DUAL-WRITE: customer_daily_readings pentru TOATE PODurile din feed (per-POD, independent de curbe).
+//    UPSERT pur (fara DELETE pe zi) ca sa nu pierdem date existente (ex. din importul de fisier).
+$cdrSeries = [];                 // pod => [ ts => MWh ]
+foreach ($agg as $pod => $series)
+    foreach ($series as $ts => $kwh) $cdrSeries[$pod][$ts] = max(0.0, $kwh) / 1000.0;   // kWh -> MWh
+$cdr = write_customer_daily($cdrSeries, 'deer');
+logline("customer_daily: POD scrise=" . $cdr['ok'] . " | fara customer=" . $cdr['fara_customer'] . " | randuri=" . $cdr['rows']);
+
+logline("result: date=$date actual_readings_poduri=" . count($podsSeen) . " randuri_scrise=$written | cdr_poduri=" . $cdr['ok']);
 logline('=== done ===');

@@ -54,6 +54,79 @@ function api_pod_reads_record($source, $date, array $pods) {
     } catch (\Throwable $e) { /* nu strica jobul */ }
 }
 
+/** Status per-POD al scrierii in customer_daily (pt raportul Sincronizari). */
+function ensure_cdr_status_table() {
+    db()->query("CREATE TABLE IF NOT EXISTS api_cdr_status (
+        source      VARCHAR(16)  NOT NULL,
+        pod         VARCHAR(64)  NOT NULL,
+        customer_id INT UNSIGNED DEFAULT NULL,
+        last_date   DATE         DEFAULT NULL,
+        rows_last   INT UNSIGNED DEFAULT 0,
+        status      ENUM('ok','fara_customer') NOT NULL DEFAULT 'ok',
+        updated_at  DATETIME     NOT NULL,
+        PRIMARY KEY (source, pod), KEY k_status (status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+
+/**
+ * Scrie seriile per-POD in customer_daily_readings_<customerID> — UPSERT pur (fara DELETE pe zi),
+ * ca sa nu pierdem date existente (ex. din importul de fisier). Independent de curbe: scrie orice POD
+ * care are customer_id (inclusiv cele blocate de curbe agregate in actual_readings).
+ *
+ * $series = [ pod => [ 'Y-m-d H:i:s' => mwh, ... ], ... ] ; $source = 'deer'|'retele'
+ * Intretine si indexul customer_daily_readings_all + tabela de status api_cdr_status.
+ * Returneaza ['ok'=>int, 'fara_customer'=>int, 'rows'=>int].
+ */
+function write_customer_daily(array $series, $source) {
+    $ok = 0; $noc = 0; $rowsTot = 0; $allIdx = [];
+    try { ensure_cdr_status_table(); } catch (\Throwable $e) {}
+    $src = db()->real_escape_string($source);
+    foreach ($series as $pod => $pts) {
+        $podE = db()->real_escape_string((string)$pod);
+        // customer_id din pods
+        $r = db()->query("SELECT customer_id FROM pods WHERE pod_no='$podE' LIMIT 1");
+        $row = $r ? $r->fetch_assoc() : null;
+        $cid = $row ? (int)$row['customer_id'] : 0;
+        if (!$cid) {
+            $noc++;
+            db()->query("INSERT INTO api_cdr_status (source,pod,status,updated_at) VALUES ('$src','$podE','fara_customer',NOW())
+                         ON DUPLICATE KEY UPDATE status='fara_customer', updated_at=NOW()");
+            continue;
+        }
+        if (!$pts) continue;
+        $tbl = "customer_daily_readings_$cid";
+        db()->query("CREATE TABLE IF NOT EXISTS $tbl LIKE customer_daily_readings");
+        $vals = []; $lastDate = '';
+        foreach ($pts as $ts => $mwh) {
+            $vals[] = sprintf("('%s','%s',%s)", $podE, $ts, sprintf('%.12f', max(0.0, (float)$mwh)));
+            $allIdx[$cid][substr($ts, 0, 7)] = true;        // cid => 'Y-m'
+            if ($ts > $lastDate) $lastDate = $ts;
+        }
+        $n = 0;
+        foreach (array_chunk($vals, 2000) as $chunk) {
+            // UPSERT: niciodata DELETE pe zi; actualizam doar intervalul respectiv
+            // garda: nu suprascrie o valoare reala existenta cu 0 (API-ul DEER omite uneori 00:00 -> 0,
+            // iar importul din fisier are acolo valoarea reala). Altfel = UPSERT normal.
+            if (db()->query("INSERT INTO $tbl (pod,reading_datetime,reading_ea) VALUES " . implode(',', $chunk)
+                          . " ON DUPLICATE KEY UPDATE reading_ea=IF(VALUES(reading_ea)=0 AND reading_ea>0, reading_ea, VALUES(reading_ea))"))
+                $n += count($chunk);
+        }
+        $rowsTot += $n; $ok++;
+        $ld = db()->real_escape_string(substr($lastDate, 0, 10));
+        db()->query("INSERT INTO api_cdr_status (source,pod,customer_id,last_date,rows_last,status,updated_at)
+                     VALUES ('$src','$podE',$cid,'$ld',$n,'ok',NOW())
+                     ON DUPLICATE KEY UPDATE customer_id=$cid,last_date='$ld',rows_last=$n,status='ok',updated_at=NOW()");
+    }
+    // index lunar _all (month = numeric fara zero, ca in sistem)
+    foreach ($allIdx as $cid => $months) {
+        foreach (array_keys($months) as $ym) {
+            [$y, $m] = explode('-', $ym);
+            db()->query("INSERT IGNORE INTO customer_daily_readings_all (customer_id,`year`,`month`) VALUES ($cid," . (int)$y . ",'" . (int)$m . "')");
+        }
+    }
+    return ['ok' => $ok, 'fara_customer' => $noc, 'rows' => $rowsTot];
+}
+
 /** Jurnal joburi (idempotent). */
 function ensure_job_table() {
     db()->query("CREATE TABLE IF NOT EXISTS sync_job_runs (

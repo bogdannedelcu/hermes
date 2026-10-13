@@ -350,7 +350,7 @@ class Api extends BaseController
 								}
 								elseif ($table == 'actual_data')
 								{
-									$result = $dsResult->query("select count(distinct data_id) as msg from actual_view_data where error <> ''");
+									$result = $dsResult->query("select count(distinct data_id) as msg from actual_view_data where error <> '' and error <> 'se suprascrie'");
 									$result = $result['data'][0];
 									if($result['msg'] == 0) $result['type'] = 'info';
 									else $result['type'] = 'error';

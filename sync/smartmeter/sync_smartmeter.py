@@ -172,6 +172,21 @@ with conn.cursor() as cur:
 conn.commit()
 log(f'ARHIVA smartmeter_lpo: {len(arows)} inregistrari upsertate')
 
+# feed durabil: PODurile A1 vazute in feed -> api_feed_pods (pt raportul Sincronizari: nepreluate din feed)
+feed = [(pod, day) for (pod, day, etype, meter) in arch.keys() if etype == 'A1']
+if feed:
+    with conn.cursor() as cur:
+        cur.execute("""CREATE TABLE IF NOT EXISTS api_feed_pods (
+            pod VARCHAR(64) NOT NULL, source VARCHAR(16) NOT NULL,
+            first_seen DATE NULL, last_seen DATE NULL,
+            PRIMARY KEY (pod, source), KEY idx_source (source)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+        cur.executemany(
+            "INSERT INTO api_feed_pods (pod,source,first_seen,last_seen) VALUES (%s,'retele',%s,%s) "
+            "ON DUPLICATE KEY UPDATE first_seen=LEAST(first_seen,VALUES(first_seen)), last_seen=GREATEST(last_seen,VALUES(last_seen))",
+            [(pod, day, day) for (pod, day) in feed])
+    conn.commit()
+    log(f'feed api_feed_pods: {len(set(p for p,_ in feed))} PODuri A1 marcate')
+
 # arhiva RAW ca dovada (in fisier, cu valorile exacte) + curatare > 31 zile
 try:
     import gzip, glob
@@ -234,13 +249,97 @@ for (pod, day), acc in series.items():
         ts = (base + timedelta(minutes=15*k)).strftime('%Y-%m-%d %H:%M:%S')
         by_month[int(day[5:7])].append((ts, custid, cid, round(acc[k], 8)))
 
+# Scrierea in actual_readings (ecranul ExportRaportOrar) a fost OPRITA la cererea clientului:
+# datele din API merg doar in customer_daily_readings (per-POD). Pune True pt reactivare.
+WRITE_ACTUAL_READINGS = False
 written = 0
-with conn.cursor() as cur:
-    for mo, rows in by_month.items():
-        sql = (f"INSERT INTO actual_readings_{mo} (supplier_id,reading_datetime,customer_id,curve_id,actual_ea) "
-               f"VALUES (1,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE actual_ea=VALUES(actual_ea)")
-        for i in range(0, len(rows), 2000):
-            cur.executemany(sql, rows[i:i+2000]); written += len(rows[i:i+2000])
-conn.commit()
-log(f'IMPORT 1:1 actual_readings: serii={len(series)} randuri={written}')
+if WRITE_ACTUAL_READINGS:
+    with conn.cursor() as cur:
+        for mo, rows in by_month.items():
+            # garda: nu suprascrie o valoare reala cu 0 (gap in feed)
+            sql = (f"INSERT INTO actual_readings_{mo} (supplier_id,reading_datetime,customer_id,curve_id,actual_ea) "
+                   f"VALUES (1,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE actual_ea=IF(VALUES(actual_ea)=0 AND actual_ea>0, actual_ea, VALUES(actual_ea))")
+            for i in range(0, len(rows), 2000):
+                cur.executemany(sql, rows[i:i+2000]); written += len(rows[i:i+2000])
+    conn.commit()
+    log(f'IMPORT 1:1 actual_readings: serii={len(series)} randuri={written}')
+else:
+    log('IMPORT 1:1 actual_readings: OPRIT (datele API merg doar in customer_daily_readings)')
+
+# --- 3) DUAL-WRITE customer_daily_readings: TOATE PODurile A1 (per-POD, independent de curbe) ---
+#     UPSERT pur (fara DELETE pe zi) ca sa nu pierdem date existente (ex. din importul de fisier).
+try:
+    series_all = defaultdict(lambda: [0.0]*96)   # (pod, day) -> 96 MWh, TOATE A1
+    for (pod, day, etype, meter), (off, freq, rd, sv) in arch.items():
+        if etype != 'A1': continue
+        vals = sv.split('$')[1:1+96]
+        if len(vals) < 96: vals += [''] * (96 - len(vals))
+        acc = series_all[(pod, day)]
+        if freq == '60':
+            for h in range(24):
+                v = fnum(vals[4*h]) / 4.0
+                for j in range(4): acc[4*h+j] += v / 1000.0
+        else:
+            for k in range(96): acc[k] += fnum(vals[k]) / 1000.0
+
+    cdr_pods = sorted(set(pod for (pod, day) in series_all))
+    # customer_id per POD
+    pod2cust = {}
+    if cdr_pods:
+        with conn.cursor() as cur:
+            ph = ','.join(['%s']*len(cdr_pods))
+            cur.execute(f"SELECT pod_no, customer_id FROM pods WHERE pod_no IN ({ph})", cdr_pods)
+            pod2cust = {r[0]: r[1] for r in cur.fetchall()}
+
+    with conn.cursor() as cur:
+        cur.execute("""CREATE TABLE IF NOT EXISTS api_cdr_status (
+            source VARCHAR(16) NOT NULL, pod VARCHAR(64) NOT NULL, customer_id INT UNSIGNED DEFAULT NULL,
+            last_date DATE DEFAULT NULL, rows_last INT UNSIGNED DEFAULT 0,
+            status ENUM('ok','fara_customer') NOT NULL DEFAULT 'ok', updated_at DATETIME NOT NULL,
+            PRIMARY KEY (source, pod), KEY k_status (status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+
+    # grupeaza randurile pe client
+    per_cust = defaultdict(list)     # cid -> [(pod, ts, mwh)]
+    all_idx = set()                  # (cid, year, month)
+    noc = 0; nowc = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    for (pod, day), acc in series_all.items():
+        cid = pod2cust.get(pod)
+        if not cid:
+            with conn.cursor() as cur:
+                cur.execute("INSERT INTO api_cdr_status (source,pod,status,updated_at) VALUES ('retele',%s,'fara_customer',%s) "
+                            "ON DUPLICATE KEY UPDATE status='fara_customer',updated_at=%s", (pod, nowc, nowc))
+            noc += 1; continue
+        base = datetime.strptime(day, '%Y-%m-%d')
+        for k in range(96):
+            ts = (base + timedelta(minutes=15*k)).strftime('%Y-%m-%d %H:%M:%S')
+            per_cust[cid].append((pod, ts, round(acc[k], 12)))
+        all_idx.add((cid, int(day[:4]), int(day[5:7])))
+
+    ok_pods = set(); cdr_rows = 0
+    for cid, rows in per_cust.items():
+        tbl = f"customer_daily_readings_{cid}"
+        with conn.cursor() as cur:
+            cur.execute(f"CREATE TABLE IF NOT EXISTS {tbl} LIKE customer_daily_readings")
+            # garda: nu suprascrie o valoare reala existenta cu 0 (gap in feed). Altfel = UPSERT normal.
+            sql = f"INSERT INTO {tbl} (pod,reading_datetime,reading_ea) VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE reading_ea=IF(VALUES(reading_ea)=0 AND reading_ea>0, reading_ea, VALUES(reading_ea))"
+            for i in range(0, len(rows), 2000):
+                cur.executemany(sql, rows[i:i+2000]); cdr_rows += len(rows[i:i+2000])
+        for (pod, ts, v) in rows: ok_pods.add(pod)
+    # status ok per POD (ultima zi + nr randuri)
+    with conn.cursor() as cur:
+        for pod in ok_pods:
+            days = [d for (p, d) in series_all if p == pod]
+            ld = max(days) if days else None
+            cur.execute("INSERT INTO api_cdr_status (source,pod,customer_id,last_date,rows_last,status,updated_at) "
+                        "VALUES ('retele',%s,%s,%s,%s,'ok',%s) "
+                        "ON DUPLICATE KEY UPDATE customer_id=VALUES(customer_id),last_date=VALUES(last_date),rows_last=VALUES(rows_last),status='ok',updated_at=VALUES(updated_at)",
+                        (pod, pod2cust.get(pod), ld, 96*len(days), nowc))
+        # index lunar _all (month numeric fara zero)
+        for (cid, y, m) in all_idx:
+            cur.execute("INSERT IGNORE INTO customer_daily_readings_all (customer_id,`year`,`month`) VALUES (%s,%s,%s)", (cid, y, str(m)))
+    conn.commit()
+    log(f'customer_daily: POD scrise={len(ok_pods)} | fara customer={noc} | randuri={cdr_rows}')
+except Exception as e:
+    conn.rollback(); log(f'customer_daily FAIL: {e}')
+
 log('=== done ===')
