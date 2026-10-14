@@ -305,6 +305,11 @@ class ImportActualModel extends Model
 		
 		$tableName = "actual_readings_".\DateTime::createFromFormat('m-Y-j',$ymd)->format('n');
 		
+		// REPLACE real: sterge exact (curba,interval) care se reimporta, apoi insert.
+		// Necesar pt curbele agregate cu customer_id=NULL: cheia unica NU deduplica NULL,
+		// deci upsert-ul ar ACUMULA (dubla) la re-import. Vezi root-cause PIETE/1768.
+		$this->db->query("delete ar from $tableName ar join actual_data ad on ad.curve_id=ar.curve_id and ad.reading_datetime=ar.reading_datetime where ad.supplier_id= ".$_SESSION['select-supplier']." and ad.error in ('','se suprascrie') and ad.curve_id is not null");
+
 		$this->db->query("insert into $tableName (supplier_id, reading_datetime,customer_id,curve_id,actual_ea) select ".$_SESSION['select-supplier'].", reading_datetime,customer_id,curve_id,sum(actual_ea) from actual_data where error in ('','se suprascrie') and curve_id is not null group by supplier_id, reading_datetime, curve_id on duplicate key update actual_ea=values(actual_ea)");
 		
 		$affected = $this->db->affectedRows();
