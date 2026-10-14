@@ -405,8 +405,9 @@ function volt_readings($batchId, array $rows, $dryRun = false) {
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
     $r = json_decode($body, true);
-    if ($r === null) { fwrite(STDERR, "volt_readings HTTP $code body=$body\n"); return null; }
+    if (!is_array($r)) { fwrite(STDERR, "volt_readings HTTP $code body=$body\n"); return ['_http'=>$code, '_raw'=>$body, 'rejected'=>null]; }
     $r['_http'] = $code;
+    $r['_raw']  = $body;   // pastram raspunsul brut pentru logare detaliata la esec
     return $r;
 }
 

@@ -65,12 +65,16 @@ foreach ($tasks as [$cid, $year, $m]) {
     while ($x = $rs->fetch_assoc()) $byPod[$x['pod']][] = [$x['reading_datetime'], (float)$x['reading_ea']];
 
     foreach ($byPod as $pod => $series) {
-        $rows = [];
+        // dedup pe timestamp UTC: in zilele cu schimbare de ora (DST) ro_to_utc_z poate produce
+        // acelasi timestamp pt 2 sloturi locale -> VoltApp respinge DUPLICATE_KEY. Pastram ultimul.
+        $rowsByTs = [];
         foreach ($series as $c) {
             $kwh = max(0.0, $c[1]) * 1000.0;   // MWh -> kWh, consum >=0
-            $rows[] = ['pod' => $pod, 'timestamp' => ro_to_utc_z($c[0]),
-                       'valoare' => round($kwh, 3), 'tip' => 'INTERVAL', 'registru' => '1.8.0'];
+            $ts  = ro_to_utc_z($c[0]);
+            $rowsByTs[$ts] = ['pod' => $pod, 'timestamp' => $ts,
+                              'valoare' => round($kwh, 3), 'tip' => 'INTERVAL', 'registru' => '1.8.0'];
         }
+        $rows = array_values($rowsByTs);
         $batchId = "ebs-real-$pod-$year-$mm";
         $sig = md5(json_encode(array_map(fn($r) => [$r['timestamp'], $r['valoare']], $rows)));
         if (($state[$batchId] ?? null) === $sig) { $skipped++; continue; }
@@ -78,7 +82,10 @@ foreach ($tasks as [$cid, $year, $m]) {
 
         $resp = volt_readings($batchId, $rows, false);
         if (!$resp || !in_array($resp['_http'] ?? 0, [200, 202], true) || ($resp['rejected'] ?? 0) > 0) {
-            logline("  FAIL $batchId http=" . ($resp['_http'] ?? '?') . ' rejected=' . ($resp['rejected'] ?? '?'));
+            $raw = $resp['_raw'] ?? json_encode($resp);
+            if (is_string($raw) && strlen($raw) > 1500) $raw = substr($raw, 0, 1500) . '...';
+            logline("  FAIL $batchId http=" . ($resp['_http'] ?? '?') . ' rejected=' . ($resp['rejected'] ?? '?')
+                    . ' accepted=' . ($resp['accepted'] ?? '?') . ' nr_citiri=' . count($rows) . ' | raspuns=' . $raw);
             $failed++; continue;
         }
         state_save('citiri', $batchId, $sig, null, $batchId);
