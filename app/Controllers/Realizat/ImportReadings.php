@@ -979,11 +979,15 @@ class ImportReadings extends BaseController
 				
 				$day = $sheet->getCellByColumnAndRow(1, $row)->getValue();
 								
-				if( $day == 'Total' || empty($day)) break;
+				if( empty($day) || stripos((string)$day,'total') !== false ) break; // footer gen. 'TOTAL (kWh)'
 				
-				$tdatetime = \DateTime::createFromFormat('d.m.Y H:i', $day ?? 0);
-				if($tdatetime == null)
-					$tdatetime = \PhpOffice\PhpSpreadsheet\Shared\Date::excelTodateTimeObject($day);
+				if( is_numeric($day) )
+					$tdatetime = \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject($day);
+				else {
+					$tdatetime = \DateTime::createFromFormat('d.m.Y H:i:s', $day);
+					if($tdatetime === false) $tdatetime = \DateTime::createFromFormat('d.m.Y H:i', $day);
+				}
+				if( !($tdatetime instanceof \DateTime) ) break; // rand neparsabil => sfarsit date
 				
 				$tdatetime->modify("-15 minute");
 				$reading_datetime = $tdatetime->format('Y-m-d H:i:s');
