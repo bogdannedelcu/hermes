@@ -660,7 +660,7 @@ class ImportActualModel extends Model
                         join actual_curves ac on ar.curve_id = ac.curve_id
                         join distributors d on ac.distributor_id = d.distributor_id
                         JOIN (
-									SELECT acv.pod, acv.curve_id, acv.consumption_ea as PODea, CC.Cea, cast(consumption_ea/CC.Cea as decimal(20,8)) AS PODCoef, acv.consumption_date
+									SELECT acv.pod, acv.curve_id, acv.consumption_ea as PODea, CC.Cea, cast(consumption_ea/NULLIF(CC.Cea,0) as decimal(20,8)) AS PODCoef, acv.consumption_date
 									FROM actual_curves_variance acv #consum per POD / CURBA
 									JOIN (
 											#consum total per CURBA
@@ -812,7 +812,7 @@ class ImportActualModel extends Model
 								join actual_curves ac on ar.curve_id = ac.curve_id
 								join distributors d on ac.distributor_id = d.distributor_id
 								JOIN (
-											SELECT acv.pod, acv.curve_id, acv.consumption_ea as PODea, CC.Cea, cast(consumption_ea/CC.Cea as decimal(20,8)) AS PODCoef, acv.consumption_date
+											SELECT acv.pod, acv.curve_id, acv.consumption_ea as PODea, CC.Cea, cast(consumption_ea/NULLIF(CC.Cea,0) as decimal(20,8)) AS PODCoef, acv.consumption_date
 											FROM actual_curves_variance acv #consum per POD / CURBA
 											JOIN pods pp ON acv.pod = pp.pod_no AND pp.customer_id = $customerID
 											JOIN (

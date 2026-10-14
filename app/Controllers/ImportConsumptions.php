@@ -956,7 +956,7 @@ class ImportConsumptions extends BaseController
 			else
 				$pod = $sheet->getCellByColumnAndRow(9, $row)->getValue();
 			
-			if($this->cleanString($sheet->getCellByColumnAndRow(28, $row)->getValue() == 'DUPLICAT')) continue;
+			if($this->cleanString($sheet->getCellByColumnAndRow(28, $row)->getValue()) == 'DUPLICAT') continue;
 			
 			$supplier_name = $sheet->getCellByColumnAndRow(2, $row)->getValue();
 			$customer_name = $sheet->getCellByColumnAndRow(3, $row)->getValue();
@@ -999,7 +999,7 @@ class ImportConsumptions extends BaseController
 			
 			$curveName = $profileCC = '';
 			
-			if($this->cleanString($sheet->getCellByColumnAndRow(28, $row)->getValue() == 'STORNO'))
+			if($this->cleanString($sheet->getCellByColumnAndRow(28, $row)->getValue()) == 'STORNO')
 			{
 				$r = $row+1;
 				$stornoFound = false;
@@ -1038,10 +1038,10 @@ class ImportConsumptions extends BaseController
 				while(!empty($this->cleanString($sheet->getCellByColumnAndRow(9, $r)->getValue())))
 					if( 
 						$this->cleanString($sheet->getCellByColumnAndRow(9, $r)->getValue()) == $pod &&
-						$this->cleanString($sheet->getCellByColumnAndRow(28, $r)->getValue() == 'STORNO' && 
+						$this->cleanString($sheet->getCellByColumnAndRow(28, $r)->getValue()) == 'STORNO' && 
 						$total_consumption_ae == -$sheet->getCellByColumnAndRow(31, $r)->getValue() &&
 						$total_consumption_re == -$sheet->getCellByColumnAndRow(32, $r)->getValue() &&
-						$total_consumption_re_3x == -$sheet->getCellByColumnAndRow(33, $r)->getValue()) &&
+						$total_consumption_re_3x == -$sheet->getCellByColumnAndRow(33, $r)->getValue() &&
 						$tCurveName == $sheet->getCellByColumnAndRow(37, $r)->getValue())
 						
 					{
@@ -1153,7 +1153,7 @@ class ImportConsumptions extends BaseController
 			}
 			elseif ($distributor_name == 'DEER Transilvania Sud')
 			{
-				if($this->cleanString($sheet->getCellByColumnAndRow(28, $row)->getValue() == 'DUPLICAT')) continue; //ignore storno
+				if($this->cleanString($sheet->getCellByColumnAndRow(28, $row)->getValue()) == 'DUPLICAT') continue; //ignore storno
 					
 				$pod = $this->cleanString($sheet->getCellByColumnAndRow(9, $row)->getValue());
 				$energy_type = $this->cleanString($sheet->getCellByColumnAndRow(18, $row)->getValue());
@@ -1263,10 +1263,10 @@ class ImportConsumptions extends BaseController
 				$r = $row+1;
 				$stornoFound = false;
 				while($this->cleanString($sheet->getCellByColumnAndRow(9, $r)->getValue()) == $pod)
-					if($this->cleanString($sheet->getCellByColumnAndRow(28, $r)->getValue() == 'STORNO' && 
+					if($this->cleanString($sheet->getCellByColumnAndRow(28, $r)->getValue()) == 'STORNO' && 
 						$total_consumption_ae == -$sheet->getCellByColumnAndRow(31, $r)->getValue() &&
 						$total_consumption_re == -$sheet->getCellByColumnAndRow(32, $r)->getValue() &&
-						$total_consumption_re_3x == -$sheet->getCellByColumnAndRow(33, $r)->getValue()))
+						$total_consumption_re_3x == -$sheet->getCellByColumnAndRow(33, $r)->getValue())
 					{
 						$stornoFound = true;
 						break;
@@ -1428,7 +1428,7 @@ class ImportConsumptions extends BaseController
 
 			//if (($distributor_name == 'DEER Transilvania Nord') || ($distributor_name == 'DEER Muntenia Nord'))
 			{
-				if($this->cleanString($sheet->getCellByColumnAndRow(28, $row)->getValue() == 'DUPLICAT')) continue; //ignore storno
+				if($this->cleanString($sheet->getCellByColumnAndRow(28, $row)->getValue()) == 'DUPLICAT') continue; //ignore storno
 				$pod_data = explode('_',$rawPOD);			
 				$pod = $pod_data[0];
 				$consumption_location_id='';
@@ -1522,10 +1522,10 @@ class ImportConsumptions extends BaseController
 				$r = $row+1;
 				$stornoFound = false;
 				while($this->cleanString($sheet->getCellByColumnAndRow(9, $r)->getValue()) == $pod)
-					if($this->cleanString($sheet->getCellByColumnAndRow(28, $r)->getValue() == 'STORNO' && 
+					if($this->cleanString($sheet->getCellByColumnAndRow(28, $r)->getValue()) == 'STORNO' && 
 						$total_consumption_ae == -$sheet->getCellByColumnAndRow(31, $r)->getValue() &&
 						$total_consumption_re == -$sheet->getCellByColumnAndRow(32, $r)->getValue() &&
-						$total_consumption_re_3x == -$sheet->getCellByColumnAndRow(33, $r)->getValue()))
+						$total_consumption_re_3x == -$sheet->getCellByColumnAndRow(33, $r)->getValue())
 					{
 						$stornoFound = true;
 						break;
