@@ -468,7 +468,9 @@ class ImportActualModel extends Model
 		
 		$sql = "(SELECT ar.reading_id from $tableName ar join actual_curves ac on ar.curve_id = ac.curve_id join distributors d on ac.distributor_id = d.distributor_id where 
 				d.distributor_name = ".$this->db->escape($distributor_name)." and ac.curve_name = ".$this->db->escape($curve_name)." and year(ar.reading_datetime) = ".$rd[0]." and month(ar.reading_datetime) = ".$rd[1]. " limit 1) union
-				(SELECT ad.data_id FROM actual_data ad WHERE ad.distributor_name = ".$this->db->escape($distributor_name)." and ad.curve_name = ".$this->db->escape($curve_name)." and year(ad.reading_datetime) = ".$rd[0]." and month(ad.reading_datetime) = ".$rd[1]." limit 1)";
+				(SELECT ad.data_id FROM actual_data ad WHERE ad.distributor_name = ".$this->db->escape($distributor_name)." and ad.curve_name = ".$this->db->escape($curve_name)." and year(ad.reading_datetime) = ".$rd[0]." and month(ad.reading_datetime) = ".$rd[1]." limit 1)
+				union
+				(SELECT ar.reading_id from $tableName ar join actual_curves ac on ar.curve_id = ac.curve_id join distributors d on ac.distributor_id = d.distributor_id join actual_curves_variance v on v.curve_id = ar.curve_id where d.distributor_name = ".$this->db->escape($distributor_name)." and v.pod = ".$this->db->escape($curve_name)." and year(ar.reading_datetime) = ".$rd[0]." and month(ar.reading_datetime) = ".$rd[1]." limit 1)";
 				
 		$query = $this->db->query($sql);
 		$result = $query->getResultArray();
