@@ -399,12 +399,13 @@ class ImportReadings extends BaseController
 				if(!empty($day) && gettype($day) == 'string') $day = trim($day);
 				
 				
-				if( $day == 'Total' || empty($day)) break;
+				if( empty($day) || stripos((string)$day,'total') !== false ) break; // footer gen. 'TOTAL (kWh)'
 				
 				$tdatetime = \DateTime::createFromFormat('d.m.Y H:i', $day ?? 0);
 				if(gettype($tdatetime) == 'boolean') 
 				{
 					//\PhpOffice\PhpSpreadsheet\Shared\Date::excelTodateTimeObject($day)->format('Y-m-d ');
+					if(!is_numeric($day)) break; // rand neparsabil (ex footer)
 					$timestamp = \PhpOffice\PhpSpreadsheet\Shared\Date::excelToTimestamp($day);
 					$tdate = new DateTime();
 					$tdate->setTimestamp($timestamp);
@@ -513,7 +514,7 @@ class ImportReadings extends BaseController
 				$row++;
 				
 				$day = $sheet->getCellByColumnAndRow(1, $row)->getValue();
-				if($day == 'Total' || empty($day)) break;
+				if( empty($day) || stripos((string)$day,'total') !== false ) break; // footer gen. 'TOTAL (kWh)'
 				
 				if ($distributor_name == 'DEER Transilvania Sud' || $distributor_name == 'DEER Muntenia Nord')
 				{
@@ -534,6 +535,7 @@ class ImportReadings extends BaseController
 					$minArray = $sheet->getCellByColumnAndRow(3, $row)->getValue();
 					$time = explode('-',$minArray)[0];
 					$tdatetime = \DateTime::createFromFormat('d.m.YHi', $sheet->getCellByColumnAndRow(1, $row)->getValue().$time ?? 0);
+					if( !($tdatetime instanceof \DateTime) ) break; // rand neparsabil
 										
 					$reading_datetime = $tdatetime->format('Y-m-d H:i:s');
 				
@@ -688,7 +690,7 @@ class ImportReadings extends BaseController
 				$row++;
 				
 				$day = $sheet->getCellByColumnAndRow(1, $row)->getValue();
-				if($day == 'Total' || empty($day)) break;
+				if( empty($day) || stripos((string)$day,'total') !== false ) break; // footer gen. 'TOTAL (kWh)'
 				
 
 				if($sheet->getCellByColumnAndRow(1, $row)->getValue() != $rowDate)
@@ -716,6 +718,7 @@ class ImportReadings extends BaseController
 				}
 				//log_message("error",$rowDate.str_pad($h,2,"0").str_pad($m,2,"0"));
 				$tdatetime = \DateTime::createFromFormat('d.m.YHi', $rowDate.str_pad($h,2,"0",STR_PAD_LEFT).str_pad($m,2,"0",STR_PAD_LEFT));									
+				if( !($tdatetime instanceof \DateTime) ) break; // rand neparsabil
 				$reading_datetime = $tdatetime->format('Y-m-d H:i:s');
 			
 				$col=4;
@@ -841,12 +844,13 @@ class ImportReadings extends BaseController
 				
 				$day = $sheet->getCellByColumnAndRow(1, $row)->getValue();
 				
-				if( $day == 'Total' || empty($day)) break;
+				if( empty($day) || stripos((string)$day,'total') !== false ) break; // footer gen. 'TOTAL (kWh)'
 				
 				$reading_datetime = $loopDateTime->format('Y-m-d H:i:s');//buggy excel! \PhpOffice\PhpSpreadsheet\Shared\Date::excelTodateTimeObject($day??0)->sub(DateInterval::createFromDateString('15 minutes'))->format('Y-m-d H:i:s');
 				//log_message('error',$reading_datetime);
 				
 				//$loopDateTime->modify('+15 minutes'); //datetime change buggy
+				if( !is_numeric($day) ) break; // rand neparsabil (ex footer 'TOTAL (kWh)')
 				$reading_datetime = \PhpOffice\PhpSpreadsheet\Shared\Date::excelTodateTimeObject($day??0)->sub(DateInterval::createFromDateString('15 minutes'))->format('Y-m-d H:i:s');
 							
 				$col=3;

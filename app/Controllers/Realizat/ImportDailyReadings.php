@@ -419,6 +419,7 @@ class ImportDailyReadings extends BaseController
 				$readingDateRaw = $sheet->getCellByColumnAndRow(1,$rowIndex)->getValue();
 					
 				if(empty($readingDateRaw)) break;
+				if(!is_numeric($readingDateRaw)) break; // rand neparsabil (footer/nota) -> fara crash excelTo
 				
 				$readingDate = \PhpOffice\PhpSpreadsheet\Shared\Date::excelTodateTimeObject($readingDateRaw)->format('Y-m-d H:i:s');
 				//log_message('info', "Import daily readings $filePath for $pod, reading date:$readingDate");

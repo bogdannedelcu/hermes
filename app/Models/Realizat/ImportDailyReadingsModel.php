@@ -226,17 +226,19 @@ class ImportDailyReadingsModel extends Model
 		
 		$tableName = "actual_readings_".\DateTime::createFromFormat('m-Y-j',$ymd)->format('n');
 		
-		$this->db->query("insert ignore into $tableName (supplier_id, reading_datetime,customer_id,curve_id,actual_ea) select ".$_SESSION['select-supplier'].", reading_datetime,customer_id,curve_id,sum(actual_ea) from actual_data where error = '' and curve_id is not null group by supplier_id, reading_datetime, curve_id");
+		// REPLACE real (aliniat cu ImportActualModel::saveReadings): sterge intai (curba,interval) ca sa nu dubleze agregatele cu customer_id=NULL
+		$this->db->query("delete ar from $tableName ar join actual_data ad on ad.curve_id=ar.curve_id and ad.reading_datetime=ar.reading_datetime where ad.supplier_id= ".$_SESSION['select-supplier']." and ad.error in ('','se suprascrie') and ad.curve_id is not null");
+		$this->db->query("insert into $tableName (supplier_id, reading_datetime,customer_id,curve_id,actual_ea) select ".$_SESSION['select-supplier'].", reading_datetime,customer_id,curve_id,sum(actual_ea) from actual_data where error in ('','se suprascrie') and curve_id is not null group by supplier_id, reading_datetime, curve_id on duplicate key update actual_ea=values(actual_ea)");
 		
 		$affected = $this->db->affectedRows();
 				
-		$this->db->query("delete from actual_data where supplier_id= ".$_SESSION['select-supplier']." and error = '' and curve_id is not null");		
+		$this->db->query("delete from actual_data where supplier_id= ".$_SESSION['select-supplier']." and error in ('','se suprascrie') and curve_id is not null");		
 
 		
 		$this->exportReadingsToForecast($date,[], 0, []);
 		
 		
-		$query = $this->db->query("select count(distinct data_id) as msg from actual_view_data where error <> ''");
+		$query = $this->db->query("select count(distinct data_id) as msg from actual_view_data where error <> '' and error <> 'se suprascrie'");
 		
 		$qresult = $query->getRowArray();
 		
