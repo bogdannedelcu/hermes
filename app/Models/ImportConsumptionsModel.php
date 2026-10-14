@@ -136,7 +136,7 @@ class ImportConsumptionsModel extends Model
 		UPDATE actual_curves_variance acv
 		JOIN (SELECT acv.acv_id, SUM(c.total_consumption_ae) as ea FROM consumptions c
 		JOIN actual_curves ac ON c.curve_name = ac.curve_name
-		JOIN actual_curves_variance acv ON ac.curve_id = acv.curve_id AND c.consumption_date = acv.consumption_date AND c.pod = acv.pod AND c.consumption_date = '$consumptioDate'
+		JOIN actual_curves_variance acv ON ac.curve_id = acv.curve_id AND c.consumption_date = acv.consumption_date AND c.pod = acv.pod AND YEAR(c.consumption_date) = YEAR('$consumptioDate') AND MONTH(c.consumption_date) = MONTH('$consumptioDate')
 		GROUP BY acv.acv_id ) A ON acv.acv_id = A.acv_id 
 		SET acv.consumption_ea = A.ea");
 		
