@@ -1148,7 +1148,7 @@ class ImportReadings extends BaseController
 	private function addSQLValuesString($distributor_name, $reading_datetime, $curve_name, $curve_type, $actual_ea, $customer_name, $customer_code,$customer_id,$curve_id, $error)
 	{
 		
-		if($this->importActualModel->isDuplicated($distributor_name,$curve_name,$reading_datetime) && $error == '') $error = 'se suprascrie'; // date deja in baza -> se vor suprascrie la salvare (non-blocant)
+		if($this->importActualModel->isDuplicated($this->cleanString($distributor_name),$this->cleanString($curve_name),$reading_datetime) && $error == '') $error = 'se suprascrie'; // date deja in baza -> se vor suprascrie la salvare (non-blocant)
 				
 		$distributor_name = $this->cleanString($distributor_name);
 		$curve_name = $this->cleanString($curve_name);
