@@ -315,7 +315,7 @@ function showEnergyScale()
 function excelDataReceived(data)
 {
 	fillExcel(data);		
-	prevCustomers = $("#mCustomers").data("kendoDropDownList").value();
+	prevCustomers = (function(v){return v?[v]:[];})($("#mCustomers").data("kendoDropDownList").value());
 }
 
 // 3. Format as Kendo Grid would
@@ -437,7 +437,7 @@ function fillExcel(vdata)
 				 {
 					year : inaOptions['reading_datetime'].selectedYear,
 					month: inaOptions['reading_datetime'].selectedMonth,
-					customers: $("#mCustomers").data("kendoDropDownList").value().join()
+					customers: $("#mCustomers").data("kendoDropDownList").value()
 				 }
 				]
 		};
