@@ -670,9 +670,9 @@ class FarModel extends Model
 
 			// (1) PODs cunoscute pentru acest client
 			$pods = $this->getValueArray("
-				SELECT DISTINCT pod FROM customer_daily_readings_{$customerID} $wPodSubq
+				SELECT DISTINCT pod as value FROM customer_daily_readings_{$customerID} $wPodSubq
 				UNION
-				SELECT DISTINCT pod FROM customer_far_{$customerID} $wPodSubq");
+				SELECT DISTINCT pod as value FROM customer_far_{$customerID} $wPodSubq");
 
 			if (empty($pods)) continue;
 
