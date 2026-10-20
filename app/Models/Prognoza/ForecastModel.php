@@ -1418,7 +1418,7 @@ class ForecastModel extends Model
 		else
 			$tempCount = (int)$this->countTemperatures($rawDataIntervalStart.' 00:00:00', $tempCheckEnd.' 23:00:00');
 
-		if($tempCount < $intervalHours)
+		if($tempCount < $intervalHours - 1)   // toleranta 1h: in zilele cu schimbare de ora weather_data are 23h (spring) / 24h (fall) iar intervalHours difera cu 1
 		{
 			$this->errorCollection[] = "Nu exista temperaturi ({$estimationOptions->temperature_source}) pentru intervalul istoric {$rawDataIntervalStart} - {$tempCheckEnd}!";
 			return '';
@@ -1859,7 +1859,7 @@ class ForecastModel extends Model
 		else
 			$tempCount = (int)$this->countTemperatures($rawDataIntervalStart.' 00:00:00', $tempCheckEnd.' 23:00:00');
 
-		if($tempCount < $intervalHours)
+		if($tempCount < $intervalHours - 1)   // toleranta 1h: in zilele cu schimbare de ora weather_data are 23h (spring) / 24h (fall) iar intervalHours difera cu 1
 		{
 			$this->errorCollection[] = "Nu exista temperaturi ({$estimationOptions->temperature_source}) pentru intervalul istoric {$rawDataIntervalStart} - {$tempCheckEnd}!";
 			return '';
