@@ -10,7 +10,7 @@
 	<div class="row py-1">
 
 		<div class="col-auto align-self-center minw-100px">
-		Clienti 
+		Client
 		</div>
 		
 		<div class="col-auto align-self-center">

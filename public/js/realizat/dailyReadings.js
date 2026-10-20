@@ -94,16 +94,16 @@ $( document ).ready(function() {
 	inaDistributorFilter('customer_daily_readings_all',-1,false, refreshAll,'daily_readings_distributor');
 	
 	//create customer filter	
-	$("#mCustomers").kendoMultiSelect({
+	$("#mCustomers").kendoDropDownList({
 		dataTextField: "customer_name",
 		dataValueField: "customer_id",
 		dataSource: inaDS({custom:true, subject:"getCustomersInTPWithDailyReadings", model:{id:"customer_id"}, transportCallback:mCustomersDSCallback }),
-		placeholder: "Selecteaza clientii...",
+		optionLabel: "Toti clientii",
 		autoClose: true, 
 		ignoreCase: true, 
 		filter: "contains", 
-		close: mClose,
-		deselect: mDeselect
+		change: mCustomerChanged,
+		height: 500
 	});
 
 	//create pod filter	
@@ -153,7 +153,7 @@ $( document ).ready(function() {
 
 function selectPodDSCallback() 
 {
-	return {models:[{distributorID:inaOptions['distributor_id'].selectedDistributor,month:inaOptions['reading_datetime']?.selectedMonth ?? new Date().getMonth() + 1, year: inaOptions['reading_datetime']?.selectedYear ?? new Date().getFullYear(),customerIDs:$('#mCustomers').data('kendoMultiSelect').value()}]}
+	return {models:[{distributorID:inaOptions['distributor_id'].selectedDistributor,month:inaOptions['reading_datetime']?.selectedMonth ?? new Date().getMonth() + 1, year: inaOptions['reading_datetime']?.selectedYear ?? new Date().getFullYear(),customerIDs:(function(v){return v?[v]:[];})($('#mCustomers').data('kendoDropDownList').value())}]}
 }
 
 function mCustomersDSCallback()
@@ -214,27 +214,11 @@ function computeColor(value)
 
 /**********events********************/
 
-function mClose(e)
+function mCustomerChanged()
 {
-	//avoid multiple runs!
-	if($("#mCustomers").data("kendoMultiSelect").value().join() != prevCustomers.join())
-	{
-		
-		prevCustomers = $("#mCustomers").data("kendoMultiSelect").value();
-		$("#selectPod").data("kendoDropDownList").value(null);
-		setTimeout(function() {
-			refreshReport();
-		}, 0);
-	}
-	
+	$("#selectPod").data("kendoDropDownList").value(null);
 	$("#selectPod").data("kendoDropDownList").dataSource.read();
-}
-
-function mDeselect()
-{
-	
-	//avoid multiple runs
-	$('#mCustomers').data("kendoMultiSelect").open();
+	refreshReport();
 }
 
 function podChanged()
@@ -246,15 +230,15 @@ function tpChanged()
 {
 	if(inaOptions['reading_datetime'].selectedMonth == -1 || inaOptions['reading_datetime'].selectedYear == -1) return;
 	
-	$("#mCustomers").data("kendoMultiSelect").dataSource.read();
+	$("#mCustomers").data("kendoDropDownList").dataSource.read();
 	refreshReport();
 }
 
 function refreshAll()
 {
-	if ($("#mCustomers").data("kendoMultiSelect") === undefined) return;
+	if ($("#mCustomers").data("kendoDropDownList") === undefined) return;
 	
-	$("#mCustomers").data("kendoMultiSelect").dataSource.read();
+	$("#mCustomers").data("kendoDropDownList").dataSource.read();
 	$("#selectPod").data("kendoDropDownList").dataSource.read();
 	
 	refreshReport();
@@ -262,7 +246,7 @@ function refreshAll()
 
 function refreshReport()
 {
-	if ($("#mCustomers").data("kendoMultiSelect") === undefined) return;
+	if ($("#mCustomers").data("kendoDropDownList") === undefined) return;
 
 	intervals = inaOptions['view_type'].selectedValue == "Orar" ? 24 : 96;
 	kendo.ui.progress($(document.body), true);
@@ -271,7 +255,7 @@ function refreshReport()
 					 {
 						intervals: intervals,
 						distributorID: inaOptions['distributor_id'].selectedDistributor,
-						customers :$("#mCustomers").data("kendoMultiSelect").value(),
+						customers :(function(v){return v?[v]:[];})($("#mCustomers").data("kendoDropDownList").value()),
 						pod: $("#selectPod").data("kendoDropDownList").value(),
 						month : inaOptions['reading_datetime']?.selectedMonth ?? new Date().getMonth() + 1,
 						year: inaOptions['reading_datetime']?.selectedYear ?? new Date().getFullYear()
@@ -331,7 +315,7 @@ function showEnergyScale()
 function excelDataReceived(data)
 {
 	fillExcel(data);		
-	prevCustomers = $("#mCustomers").data("kendoMultiSelect").value();
+	prevCustomers = $("#mCustomers").data("kendoDropDownList").value();
 }
 
 // 3. Format as Kendo Grid would
@@ -453,7 +437,7 @@ function fillExcel(vdata)
 				 {
 					year : inaOptions['reading_datetime'].selectedYear,
 					month: inaOptions['reading_datetime'].selectedMonth,
-					customers: $("#mCustomers").data("kendoMultiSelect").value().join()
+					customers: $("#mCustomers").data("kendoDropDownList").value().join()
 				 }
 				]
 		};
