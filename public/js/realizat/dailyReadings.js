@@ -345,7 +345,10 @@ function populateSheetWithKendoStyle(sheet, data) {
 	sheet.columnWidth(2,100);
 	sheet.columnWidth(3,100);
 	
-	sheet.range("R1C1:R"+(rows.length+1)+"C4").filter(true);
+	// filtru doar daca exista randuri; in interiorul batch() kendo poate crapa -> try/catch (feature cosmetic)
+	if (rows.length > 0) {
+		try { sheet.range("R1C1:R"+(rows.length+1)+"C4").filter(true); } catch(e) { console.warn("DateLipsa filter skip:", e && e.message); }
+	}
 
 }
 
