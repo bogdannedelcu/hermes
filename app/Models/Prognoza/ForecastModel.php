@@ -148,6 +148,16 @@ class ForecastModel extends Model
 		$end = \DateTime::createFromFormat('Y-m-d',$endDate);
 		$ret = 0;
 		
+		// Guard contract: valideaza toti clientii inainte de a salva ceva.
+		$cidsChk = [];
+		foreach($modifiedData->customers_name as $cNm)
+		{
+			$cidChk = $this->getValue("select customer_id as value from customers where customer_name='".addslashes($cNm)."'");
+			if($cidChk) $cidsChk[] = $cidChk;
+		}
+		$contractErrs = $this->contractPeriodErrors($startDate, $endDate, $cidsChk);
+		if(!empty($contractErrs)) return implode('<br>', $contractErrs);
+
 		for($idx=0;$idx<$modifiedData->length;$idx++)
 		{
 			$c = $modifiedData->customers_name[$idx];
@@ -212,6 +222,10 @@ class ForecastModel extends Model
 		
 		$now = new \DateTime();
 		
+		// Guard contract: nu salva valori in afara contractului.
+		$contractErrs = $this->contractPeriodErrors($YMdate.'-'.sprintf('%02d',$sd), $YMdate.'-'.sprintf('%02d',$maxDays), [$customerID]);
+		if(!empty($contractErrs)) return implode('<br>', $contractErrs);
+
 		$actualizate = 0; $deletedDays=[]; $addedDays=[];
 		for($h=0;$h<24;$h++)
 		{
@@ -2622,6 +2636,44 @@ class ForecastModel extends Model
 		return $this->getValue($sql);
 	}
 	
+	// Valideaza ca perioada [eStart,eEnd] e integral acoperita de contractul fiecarui client.
+	// Contract valid = [MIN(service_rates.start_date) .. MAX(contracts.contract_stop) | nelimitat daca vreun contract fara stop].
+	// Intoarce [] daca totul e OK, altfel lista de mesaje de eroare.
+	private function contractPeriodErrors($eStart, $eEnd, array $customerIDs)
+	{
+		$ids = array_values(array_unique(array_filter(array_map('intval', $customerIDs))));
+		if(empty($ids)) return [];
+		$idList = implode(',', $ids);
+		$rows = $this->getArray("
+			SELECT c.customer_id, c.customer_name,
+				   DATE(MIN(sr.start_date)) AS cstart,
+				   MAX(ct.contract_stop IS NULL) AS open_ended,
+				   DATE(MAX(ct.contract_stop)) AS cstop
+			FROM customers c
+			JOIN contracts ct ON ct.customer_id=c.customer_id
+			JOIN service_rates sr ON sr.contract_id=ct.contract_id AND sr.customer_id=ct.customer_id
+			WHERE c.customer_id IN ($idList)
+			GROUP BY c.customer_id");
+		$byId = [];
+		foreach($rows as $r) $byId[(int)$r['customer_id']] = $r;
+		$errs = [];
+		foreach($ids as $cid)
+		{
+			if(!isset($byId[$cid]))
+			{
+				$name = $this->getValue("SELECT customer_name as value FROM customers WHERE customer_id=$cid");
+				$errs[] = "$name: fara contract definit - nu se pot salva date";
+				continue;
+			}
+			$r = $byId[$cid];
+			$cstart = $r['cstart'];
+			$cstop  = $r['open_ended'] ? null : $r['cstop'];
+			if($eStart < $cstart || ($cstop !== null && $eEnd > $cstop))
+				$errs[] = $r['customer_name'].": perioada $eStart - $eEnd in afara contractului (".$cstart." - ".($cstop ?? 'nelimitat').")";
+		}
+		return $errs;
+	}
+
 	function estimate($eStart, $eEnd, $customers, $customerType)
 	{
 		log_message("info","Estimates started...");
@@ -2652,6 +2704,15 @@ class ForecastModel extends Model
 
 			$customersToEstimate[] = (int)$customerID;
 			$estimationOptionsMap[$customerID] = $estimationOptions;
+		}
+
+		// Guard contract: nu salva date in afara contractului -> opreste tot save-ul.
+		$contractErrs = $this->contractPeriodErrors($eStart, $eEnd, $customersToEstimate);
+		if(!empty($contractErrs))
+		{
+			$this->errorCollection = array_merge($this->errorCollection, $contractErrs);
+			$this->errorCollection[] = "Salvare oprita: exista perioade in afara contractului.";
+			return implode('<br>', $this->errorCollection);
 		}
 
 		// Phase 2: batch DELETE for all customers before any INSERTs
