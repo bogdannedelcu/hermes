@@ -348,8 +348,11 @@ log('=== done ===')
 try:
     _r = subprocess.run(['/usr/bin/php8.2', os.path.join(BASE, 'sync_far.php')],
                         capture_output=True, text=True, timeout=600)
-    _last = _r.stdout.strip().splitlines()[-1] if _r.stdout.strip() else 'rulat'
-    log('sync_far -> ' + _last)
+    _res = next((l for l in _r.stdout.splitlines() if 'result:' in l), '')
+    if _r.returncode == 0 and 'err=0' in _res:
+        log('sync_far -> ' + _res[_res.find('result:'):].strip())
+    else:
+        log('sync_far FAIL -> ' + (_res.strip() or _r.stdout.strip() or _r.stderr.strip() or ('cod=' + str(_r.returncode))))
 except Exception as e:
     log(f'sync_far FAIL: {e}')
 

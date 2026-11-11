@@ -77,4 +77,5 @@ foreach ($cids as $cid) {
 }
 
 logline("result: far actualizat pt $nCust clienti | randuri_afectate=$nRows | skip=$nSkip err=$nErr");
+if ($nErr > 0) logline("FAIL: $nErr clienti cu eroare la oglindire customer_far");
 logline('=== done ===');
