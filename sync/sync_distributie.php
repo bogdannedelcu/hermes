@@ -142,4 +142,9 @@ $cdr = write_customer_daily($cdrSeries, 'deer');
 logline("customer_daily: POD scrise=" . $cdr['ok'] . " | fara customer=" . $cdr['fara_customer'] . " | randuri=" . $cdr['rows']);
 
 logline("result: date=$date actual_readings_poduri=" . count($podsSeen) . " randuri_scrise=$written | cdr_poduri=" . $cdr['ok']);
+
+// Chaining: oglindeste customer_daily -> customer_far imediat dupa import (forecast citeste customer_far).
+$farOut = shell_exec('/usr/bin/php8.2 ' . escapeshellarg(__DIR__ . '/sync_far.php') . ' 2>&1');
+$farLast = trim((string)strrchr("\n".trim((string)$farOut), "\n"));
+logline('sync_far -> ' . ($farLast !== '' ? $farLast : 'rulat'));
 logline('=== done ===');
