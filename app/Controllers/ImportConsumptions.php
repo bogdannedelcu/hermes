@@ -306,15 +306,46 @@ class ImportConsumptions extends BaseController
 						$result['type'] = 'error';
 					}
 
+					// arhiveaza fisierul incarcat (orice extensie) inainte de stergere
+					$this->archiveImport($destFile, $files['name'][$index], (($result['type'] ?? 'info') === 'error' ? 'ERR' : 'OK'), $result['msg'] ?? '');
+
 					echo json_encode($result);
 					unlink($destFile);
 				}
 			}
 			exit();
-			
+
 		}
 		else
 			return redirect()->to( base_url('ImportConsumptions'))->with('msg', 'Ai incercat sa incarci un fisier?');
+	}
+
+	/** Arhiveaza fisierul de consum incarcat in import_archive/consumptions/<zi>/ + log (ca la citiri zilnice). */
+	private function archiveImport($srcFile, $origName, $status, $msg)
+	{
+		try {
+			$day = date('Y-m-d');
+			$baseDir = WRITEPATH.'import_archive/consumptions/';
+			$archiveDir = $baseDir.$day.'/';
+			if (!is_dir($archiveDir)) mkdir($archiveDir, 0777, true);
+
+			$user = \Config\Services::session()->get('user');
+			$safeName = basename($origName);
+			$archiveName = date('His').'_user'.$user.'_'.$status.'_'.$safeName;
+
+			@copy($srcFile, $archiveDir.$archiveName);
+
+			$clean = function($s) {
+				$s = preg_replace('/<[^>]+>/', ' ', (string)$s);
+				return trim(preg_replace('/\s+/', ' ', str_replace(["\r","\n","|"], [' ',' ','/'], $s)));
+			};
+			$logLine = date('Y-m-d H:i:s').' | user='.$user.' | file='.$safeName
+					 .' | status='.$status.' | archived='.$day.'/'.$archiveName.' | msg='.$clean($msg);
+			file_put_contents($baseDir.'import_log.txt', $logLine.PHP_EOL, FILE_APPEND | LOCK_EX);
+		}
+		catch (\Exception $e) {
+			log_message('error', 'archiveImport (consumptions) failed: '.$e->getMessage());
+		}
 	}
 
 	private function importFile($file)
