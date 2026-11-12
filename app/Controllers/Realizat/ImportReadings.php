@@ -219,6 +219,9 @@ class ImportReadings extends BaseController
 						$result['type'] = 'error';
 					}
 
+					// arhiveaza fisierul orar incarcat (cu status/mesaj) inainte de stergere
+					$this->archiveImport($destFile, $files['name'][$index], ((($result['type'] ?? 'info') === 'error') ? 'ERR' : 'OK'), $result['msg'] ?? '');
+
 					echo json_encode($result);
 					unlink($destFile);
 				}
@@ -228,6 +231,34 @@ class ImportReadings extends BaseController
 		}
 		else
 			return redirect()->to( base_url('/Realizat/ImportReadings'))->with('msg', 'Ai incercat sa incarci un fisier?');
+	}
+
+	/** Arhiveaza fisierul orar incarcat in import_archive/date_orare/<zi>/ + log (user, fisier, status OK/ERR, mesaj). */
+	private function archiveImport($srcFile, $origName, $status, $msg)
+	{
+		try {
+			$day = date('Y-m-d');
+			$baseDir = WRITEPATH.'import_archive/date_orare/';
+			$archiveDir = $baseDir.$day.'/';
+			if (!is_dir($archiveDir)) mkdir($archiveDir, 0777, true);
+
+			$user = \Config\Services::session()->get('user');
+			$safeName = basename($origName);
+			$archiveName = date('His').'_user'.$user.'_'.$status.'_'.$safeName;
+
+			@copy($srcFile, $archiveDir.$archiveName);
+
+			$clean = function($x) {
+				$x = preg_replace('/<[^>]+>/', ' ', (string)$x);
+				return trim(preg_replace('/\s+/', ' ', str_replace(["\r","\n","|"], [' ',' ','/'], $x)));
+			};
+			$logLine = date('Y-m-d H:i:s').' | user='.$user.' | file='.$safeName
+					 . ' | status='.$status.' | archived='.$day.'/'.$archiveName.' | msg='.$clean($msg);
+			file_put_contents($baseDir.'import_log.txt', $logLine.PHP_EOL, FILE_APPEND | LOCK_EX);
+		}
+		catch (\Exception $e) {
+			log_message('error', 'archiveImport (date_orare) failed: '.$e->getMessage());
+		}
 	}
 
 	private function importFile($file)
