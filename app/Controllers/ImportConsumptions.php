@@ -75,7 +75,7 @@ class ImportConsumptions extends BaseController
 		$hasNewConsumptions = $this->importConsumptionsModel->hasNewConsumptions();
 		
 		//upload
-		$files=['.xlsx','.pdf','.xlsm'];
+		$files=['.xlsx','.pdf','.xlsm','.csv'];
 		$upload = new \Kendo\UI\Upload('files[]');
 		$upload->async(array(
 				'saveUrl' => site_url().'/ImportConsumptions/upload',
@@ -324,12 +324,23 @@ class ImportConsumptions extends BaseController
 		$fileInfo = pathinfo($file);
 		$sConsumtions = $this->importConsumptionsModel->countConsumptions();
 		
-		if(in_array(strtolower($fileInfo['extension']), array('pdf','xlsx','xlsm')))
-		{		
+		if(in_array(strtolower($fileInfo['extension']), array('pdf','xlsx','xlsm','csv')))
+		{
 			$rows_imported = 0;
 			$err_msg='';
-			
-			if($fileInfo['extension'] == 'pdf')
+
+			if(strtolower($fileInfo['extension']) == 'csv')
+			{
+				switch($this->getCSVtype($file))
+				{
+					case 'OLTENIA':
+						$result = $this->import_OLTENIA_csv($file);
+					break;
+					default:
+						$result = -110;
+				}
+			}
+			elseif($fileInfo['extension'] == 'pdf')
 			{
 				$destFile = WRITEPATH.'uploads/'.$fileInfo['filename'].'.txt';
 				shell_exec('pdftotext -layout ' . escapeshellarg($file).' '.escapeshellarg($destFile));
@@ -3011,7 +3022,120 @@ class ImportConsumptions extends BaseController
 		
 		return ['rows' => $row-1, 'imported' => $affected,'cleanup' => $affected_cleanup,'cleanup_dup'=>$cleanup_dup,'fileInfo' => $file_info];
 	}
-	
+
+	/**
+	 * Detectare tip CSV decontare. ANEXA3 DEO: header cu coloanele cheie + prima linie de date = OLTENIA.
+	 */
+	public function getCSVtype($fileName)
+	{
+		$fh = @fopen($fileName, 'r');
+		if(!$fh) return false;
+		$header = (string)fgets($fh);
+		$firstData = (string)fgets($fh);
+		fclose($fh);
+		$header = preg_replace('/^\xEF\xBB\xBF/', '', $header); // strip BOM
+
+		if(stripos($header,'Distribuitor') !== false
+			&& stripos($header,'ID Curba orara agregata') !== false
+			&& stripos($header,'Total cantitate energie activa') !== false)
+		{
+			if(stripos($firstData,'OLTENIA') !== false) return 'OLTENIA';
+		}
+		return false;
+	}
+
+	/** Normalizare numar cu zecimala-virgula si separator-mii-punct (locale RO). */
+	private function csvNum($v)
+	{
+		$v = trim((string)$v);
+		if($v === '') return 0;
+		$v = str_replace('.', '', $v);   // separator mii
+		$v = str_replace(',', '.', $v);  // zecimala
+		return is_numeric($v) ? (float)$v : 0;
+	}
+
+	/**
+	 * Import decontare DEO din CSV ANEXA3 (header-driven, strategia A - fidel formatului vechi).
+	 * Mapare dupa NUMELE coloanei din antet (rezistent la reordonari). Un rand = un registru (EA/ERC/ERI).
+	 * curve_name = Profil specific daca exista, altfel cod locatie (ID Curba) cu zerouri scoase.
+	 * Deconflictare prin saveCurveVariance (supplier+distribuitor+curve_name, variance per POD) - identic cu xlsx.
+	 */
+	public function import_OLTENIA_csv($fileName)
+	{
+		$lines = file($fileName);
+		if(empty($lines)) return ['rows'=>0,'imported'=>0,'fileInfo'=>'Fisier decontare CSV gol'];
+
+		$file_info = 'Fisier decontare (ANEXA3 CSV)';
+		$hdr = str_getcsv(rtrim($lines[0], "\r\n"), ';');
+		$hdr[0] = preg_replace('/^\xEF\xBB\xBF/', '', $hdr[0]);
+		$H = [];
+		foreach($hdr as $i => $name) $H[trim($name)] = $i;
+		$col = function($r, $name) use ($H) {
+			return (isset($H[$name]) && isset($r[$H[$name]])) ? trim($r[$H[$name]]) : '';
+		};
+
+		$this->initSQLValuesString();
+		$cleanup_dup = 0; $rowCount = 0;
+
+		for($i = 1; $i < count($lines); $i++)
+		{
+			$line = rtrim($lines[$i], "\r\n");
+			if($line === '') continue;
+			$r = str_getcsv($line, ';');
+
+			$distributor_name = trim($col($r,'Distribuitor'));
+			if(empty($distributor_name) || stripos($distributor_name,'OLTENIA') === false) continue;
+			$rowCount++;
+
+			$supplier_name   = $this->importConsumptionsModel->get_supplier_name($col($r,'Furnizor'));
+			$customer_name   = $col($r,'Client final');
+			$customer_code   = $col($r,'Cod Client final');
+			$contract_number = $col($r,'Numar contract de distributie');
+			$consumption_location_id = $col($r,'Loc de consum');
+			$pod = ltrim($col($r,'POD'), "'");
+			$voltage_level_delimitation = $col($r,'Nivel tens.punct delimitare');
+			$voltage_level_measurment   = $col($r,'Nivel tens.punct masurare');
+
+			$invoice_start_date = $this->formatDateText($col($r,'Perioada fact/dec_De la'), 'd.m.Y', 'Y-m-d');
+			if($invoice_start_date === false) $invoice_start_date = '1970-01-01';
+			$invoice_end_date = $this->formatDateText($col($r,'Perioada fact/dec_Pana la'), 'd.m.Y', 'Y-m-d');
+			if($invoice_end_date === false) $invoice_end_date = '1970-01-01';
+			$reading_start_date = $this->formatDateText($col($r,'Perioada citire_De La'), 'd.m.Y', 'Y-m-d');
+			if($reading_start_date === false) $reading_start_date = '1970-01-01';
+			$reading_end_date = $this->formatDateText($col($r,'Perioada citire_Pana La'), 'd.m.Y', 'Y-m-d');
+			if($reading_end_date === false) $reading_end_date = '1970-01-01';
+
+			$device_serial_number = $col($r,'Serie contor');
+			$energy_type = $col($r,'Cadran/Registru');            // EA / ERC / ERI
+			$index_old = $this->csvNum($col($r,'Index vechi'));
+			$index_new = $this->csvNum($col($r,'Index nou'));
+			$total_consumption_ae    = $this->csvNum($col($r,'Total cantitate energie activa'));
+			$total_consumption_re    = $this->csvNum($col($r,'Tot.cant.fact.en.react.xtarif'));
+			$total_consumption_re_3x = $this->csvNum($col($r,'Tot.cant.fact.en.react.x3tarif'));
+			$total_consumption_mu = $col($r,'UM');
+
+			// Strategia A: profil (agregat) -> curve_name; altfel cod locatie cu zerouri scoase (match curbe existente).
+			$profileCC = $this->cleanString($col($r,'Profil specific de consum'));
+			if(empty($profileCC))
+				$curveName = ltrim($this->cleanString($col($r,'ID Curba orara agregata')), '0');
+			else
+				$curveName = $profileCC;
+
+			if(!empty($profileCC) || !empty($curveName))
+				$curveID = $this->importConsumptionsModel->saveCurveVariance($this->consumption_date, $distributor_name, $pod, $profileCC, $curveName);
+
+			if(!$this->importConsumptionsModel->import_check_duplicates_xlsx_in_pdf($pod,$energy_type,$total_consumption_ae,$total_consumption_re,$total_consumption_re_3x))
+				$this->addSQLValuesString($distributor_name,$supplier_name,$customer_name,$customer_code,$contract_number,$consumption_location_id,$pod,$voltage_level_delimitation,$voltage_level_measurment,$invoice_start_date,$invoice_end_date,$reading_start_date,$reading_end_date,$device_serial_number,$energy_type,$index_old,$index_new,$total_consumption_ae,$total_consumption_re,$total_consumption_re_3x,$total_consumption_mu,$curveName,$profileCC,'csv');
+			else
+				$cleanup_dup++;
+		}
+
+		$affected = $this->importSQLValues();
+		$affected_cleanup = $this->importConsumptionsModel->import_cleanup_xlsx();
+
+		return ['rows'=>$rowCount,'imported'=>$affected,'cleanup'=>$affected_cleanup,'cleanup_dup'=>$cleanup_dup,'fileInfo'=>$file_info];
+	}
+
 	private function get_readings_dates_re($str)
 	{
 		$status ='';
