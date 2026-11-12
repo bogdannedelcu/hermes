@@ -53,6 +53,17 @@ class PerfLog implements FilterInterface
                 $line,
                 FILE_APPEND | LOCK_EX
             );
+
+            // auto-rotatie: o data pe zi (ghidat de marker), sterge perf-*.log mai vechi de 30 zile
+            $marker = WRITEPATH . 'logs/.perf_cleanup';
+            $today  = date('Y-m-d');
+            if (@file_get_contents($marker) !== $today) {
+                @file_put_contents($marker, $today, LOCK_EX);
+                $cutoff = time() - 30 * 86400;
+                foreach (glob(WRITEPATH . 'logs/perf-*.log') ?: [] as $old) {
+                    if (@filemtime($old) < $cutoff) @unlink($old);
+                }
+            }
         } catch (\Throwable $e) {
             // instrumentarea nu trebuie sa afecteze aplicatia
         }
