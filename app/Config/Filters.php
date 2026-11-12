@@ -24,6 +24,7 @@ class Filters extends BaseConfig
         'invalidchars'     => InvalidChars::class,
         'secureheaders'    => SecureHeaders::class,
         'readuncommitted'  => \App\Filters\ReadUncommitted::class,
+        'perflog'          => \App\Filters\PerfLog::class,
     ];
 
     /**
@@ -41,6 +42,7 @@ class Filters extends BaseConfig
         ],
         'after' => [
             'toolbar',
+            'perflog',
             // 'honeypot',
             // 'secureheaders',
         ],
