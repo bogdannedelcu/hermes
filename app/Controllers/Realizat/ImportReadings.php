@@ -294,9 +294,12 @@ class ImportReadings extends BaseController
 				case 'OLTENIA':
 					$result = $this->import_OLTENIA($file);
 				break;
+				case 'OLTENIA_AGG':
+					$result = $this->import_OLTENIA_aggregate($file);
+				break;
 				default:
 					$result = -110;
-			}			
+			}
 		
 			$sqlQueue = $this->importActualModel->getSqlQueue();
 			$sqlQueue->waitFor($this->qIDs);
@@ -387,6 +390,19 @@ class ImportReadings extends BaseController
 				|| stripos($probe,'SUPPLIER_CODE') !== false
 				|| strpos($probe,'91596501') !== false)
 				return 'OLTENIA';
+		}
+
+		// Fisierul AGREGAT DEO: foaie 'Worksheet', layout 'Data | Interval | Cod_BP | PSC_x',
+		// numele curbelor agregate pe randul 1 (de la col D). Curbele orare ale agregatelor (sintetice).
+		$wsIdx = array_search('Worksheet', $snames, true);
+		if($wsIdx !== false)
+		{
+			$ws = $spreadsheet->getSheet($wsIdx);
+			$a2 = strtolower(trim((string)$ws->getCellByColumnAndRow(1,2)->getValue()));
+			$b2 = strtolower(trim((string)$ws->getCellByColumnAndRow(2,2)->getValue()));
+			$c2 = strtolower(trim((string)$ws->getCellByColumnAndRow(3,2)->getValue()));
+			if($a2 === 'data' && $b2 === 'interval' && str_contains($c2, 'cod'))
+				return 'OLTENIA_AGG';
 		}
 
 		return false;
@@ -1175,7 +1191,75 @@ class ImportReadings extends BaseController
 		$this->importActualModel->cleanZeroConsumption();
 		return ['rows' => $row-6, 'imported' => $affected,'fileInfo' => $file_info];
 	}
-	
+
+	/**
+	 * Import curbe orare AGREGATE DEO (foaia 'Worksheet').
+	 * Layout: R1 (de la col D) = numele curbelor agregate; R2 = Data | Interval | Cod_BP | PSC_x; R3+ = date.
+	 * datetime = Data + inceputul intervalului ('00:00 - 00:15' -> 00:00), FARA shift -15min (deja inceput).
+	 * Valorile sunt deja in MWh (fara /1000). Col C (Cod_BP) = total, se ignora. Curbe = 'sintetica' (customer NULL).
+	 */
+	public function import_OLTENIA_aggregate($fileName)
+	{
+		$spreadsheet = $this->spreadsheet;
+		$sn = $spreadsheet->getSheetNames();
+		$wsIdx = array_search('Worksheet', $sn, true);
+		if($wsIdx === false) return ['rows' => 0, 'imported' => 0, 'fileInfo' => "Fisier agregat: lipseste foaia 'Worksheet'"];
+
+		$sheet = $spreadsheet->getSheet($wsIdx);
+		$distributor_name = 'DISTRIBUTIE ENERGIE OLTENIA S.A.';
+		$file_info = 'Fisier agregate orare (Worksheet)';
+		$affected = 0;
+
+		// coloanele de agregate: de la col 4 (D) pana la prima fara nume in R1
+		$aggCols = [];
+		for($c = 4; $c <= 60; $c++)
+		{
+			$name = trim((string)$sheet->getCellByColumnAndRow($c, 1)->getValue());
+			if($name === '') break;
+			$aggCols[$c] = $name;
+		}
+		if(empty($aggCols)) return ['rows' => 0, 'imported' => 0, 'fileInfo' => "Fisier agregat: nu gasesc curbe pe randul 1"];
+
+		$this->initSQLValuesString();
+		$row = 2; // datele incep la randul 3
+		while(true)
+		{
+			$row++;
+			$day = trim((string)$sheet->getCellByColumnAndRow(1, $row)->getValue());       // Data
+			$interval = trim((string)$sheet->getCellByColumnAndRow(2, $row)->getValue());  // 'HH:MM - HH:MM'
+
+			if($day === '' || stripos($day, 'total') !== false) break;
+
+			$startHM = trim(explode('-', $interval)[0]);   // inceputul intervalului
+			$tdatetime = \DateTime::createFromFormat('Y-m-d H:i', $day.' '.$startHM);
+			if($tdatetime === false) $tdatetime = \DateTime::createFromFormat('d.m.Y H:i', $day.' '.$startHM);
+			if( !($tdatetime instanceof \DateTime) ) break;
+			$reading_datetime = $tdatetime->format('Y-m-d H:i:s');   // FARA shift -15min
+
+			foreach($aggCols as $c => $curve_name)
+			{
+				$actual_ea = $sheet->getCellByColumnAndRow($c, $row)->getValue();
+				if($actual_ea === null || $actual_ea === '') $actual_ea = 0;
+				if(!$this->isNumber($actual_ea)) continue;   // valoare deja in MWh (fara /1000)
+
+				$curve_type = 'sintetica';
+				$result = $this->importActualModel->checkCurveData($distributor_name, $this->cleanString($curve_name), $reading_datetime, $curve_type, '', '');
+				$this->addSQLValuesString($distributor_name, $reading_datetime, $curve_name, $curve_type, $actual_ea, $result['customer_name'], '', $result['customer_id'], $result['curve_id'], $result['error']);
+
+				if($this->sqlValuesLines > 1000)
+				{
+					$affected += $this->importSQLValues();
+					$this->initSQLValuesString();
+				}
+			}
+		}
+
+		$affected += $this->importSQLValues();
+		$this->initSQLValuesString();
+		$this->importActualModel->cleanZeroConsumption();
+		return ['rows' => $row - 3, 'imported' => $affected, 'fileInfo' => $file_info];
+	}
+
 	private function formatDateText ($dateText, $sourceFormat, $destFormat)
 	{
 		
