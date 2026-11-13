@@ -368,6 +368,27 @@ class ImportReadings extends BaseController
 		elseif (strpos($distributor_name,'Zona Transilvania Nord') !== FALSE) return 'DEER_TN';
 		elseif (strpos($distributor_name,'OLTENIA') !== FALSE) return 'OLTENIA';
 
+		// Format nou DEO: distribuitorul nu mai e in sheet 0 (poate fi 'Sheet1'/'Raport' gol sau 'Total LC').
+		// Detectam OLTENIA din sheet-ul 'Total LC' dupa markeri structurali (NU dupa prefixul POD):
+		//  - 'DISTRIBUTIE OLTENIA' in antet (AG/OT);
+		//  - eticheta 'SUPPLIER_CODE' sus-stanga (DJ) - label englezesc specific exportului DEO
+		//    (DEER/ENEL/DELGAZ au antete in romana);
+		//  - codul de contract de distributie DEO (91596501) prezent in fisier - plasa suplimentara.
+		$snames = $this->spreadsheet->getSheetNames();
+		$tlcIdx = array_search('Total LC', $snames, true);
+		if($tlcIdx !== false)
+		{
+			$tlc = $spreadsheet->getSheet($tlcIdx);
+			$probe = '';
+			for($rr=1; $rr<=5; $rr++)
+				for($cc=1; $cc<=4; $cc++)
+					$probe .= ' '.(string)$tlc->getCellByColumnAndRow($cc,$rr)->getValue();
+			if(stripos($probe,'OLTENIA') !== false
+				|| stripos($probe,'SUPPLIER_CODE') !== false
+				|| strpos($probe,'91596501') !== false)
+				return 'OLTENIA';
+		}
+
 		return false;
 	}
 	
@@ -971,11 +992,14 @@ class ImportReadings extends BaseController
 		
 		$sheetNo = array_search('Total LC',$sn,true);
 		
-		if($sc >= 2 && $sheetNo != false)
+		if($sc >= 2 && $sheetNo !== false)
 		{
 			$sheet = $spreadsheet->getSheet(0);
 			$distributor_name = trim($sheet->getCellByColumnAndRow(2, 2)->getValue() ?? '');
-			
+			// Format nou DEO: sheet 0 nu mai e 'Report' cu numele distribuitorului (e 'Total LC' cu POD,
+			// sau 'Sheet1'/'Raport' gol). Fortam numele canonic (checkCurveData rezolva POD->curba dupa distribuitor).
+			if(stripos($distributor_name,'OLTENIA') === false) $distributor_name = 'DISTRIBUTIE ENERGIE OLTENIA S.A.';
+
 			$sheet = $spreadsheet->getSheet($sheetNo);
 			
 		
