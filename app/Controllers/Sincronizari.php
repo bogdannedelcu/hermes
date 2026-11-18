@@ -224,4 +224,110 @@ class Sincronizari extends BaseController
         $body = $row ? "[{$row['job']}  {$row['started_at']}]\n\n{$row['details']}" : '(rulare inexistenta)';
         return $this->response->setContentType('text/plain; charset=utf-8')->setBody($body);
     }
+
+    /** Sectiunea Chei API (formular editabil + buton TEST). */
+    public function credentials()
+    {
+        $session = \Config\Services::session();
+        if ($session->get('user') === NULL) return $this->response->setStatusCode(403)->setBody('');
+        $rows = $this->db()->query("SELECT source,label,base_url,username,api_key,updated_at,updated_by FROM sync_credentials ORDER BY FIELD(source,'distributie','voltapp','apih')")->getResultArray();
+
+        $h = '<div class="small text-muted mb-2">Cheile introduse aici se folosesc automat de joburi. Lasă câmpul cheie gol pentru a păstra cheia curentă. Apasă <b>TEST</b> înainte de <b>Salvează</b>.</div>';
+        $h .= '<table class="table table-sm align-middle"><thead><tr><th>Serviciu</th><th>URL</th><th>Utilizator</th><th>Cheie API / parolă</th><th></th></tr></thead><tbody>';
+        foreach ($rows as $r) {
+            $src = esc($r['source']);
+            $hasKey = trim((string)$r['api_key']) !== '';
+            $keyStatus = $hasKey ? 'cheie setată în DB ···' . esc(substr($r['api_key'], -4)) : '(se folosește cheia din fișier)';
+            $upd = $r['updated_at'] ? ' · actualizat ' . esc($r['updated_at']) . ' de ' . esc($r['updated_by']) : '';
+            $needUser = ($r['source'] === 'apih');
+            $h .= '<tr data-src="' . $src . '">'
+                . '<td class="small"><b>' . esc($r['label']) . '</b><br><span class="text-muted">' . $keyStatus . $upd . '</span></td>'
+                . '<td><input class="form-control form-control-sm cr-base" value="' . esc($r['base_url']) . '" style="min-width:220px"></td>'
+                . '<td><input class="form-control form-control-sm cr-user" value="' . esc($r['username']) . '" ' . ($needUser ? '' : 'placeholder="(nu e necesar)"') . ' style="min-width:110px"></td>'
+                . '<td><input type="password" class="form-control form-control-sm cr-key" placeholder="' . ($hasKey ? '•••• (nemodificat)' : 'introdu cheia') . '" autocomplete="off" style="min-width:200px"></td>'
+                . '<td class="text-nowrap"><button class="btn btn-sm btn-outline-primary" onclick="credTest(\'' . $src . '\',this)"><i class="fa-solid fa-plug-circle-check"></i> TEST</button> '
+                . '<button class="btn btn-sm btn-success" onclick="credSave(\'' . $src . '\',this)"><i class="fa-solid fa-floppy-disk"></i> Salvează</button> '
+                . '<span class="cr-result small ms-1"></span></td>'
+                . '</tr>';
+        }
+        $h .= '</tbody></table>';
+        return $this->response->setBody($h);
+    }
+
+    /** Salveaza o credentiala (upsert). Cheia goala = pastreaza cea existenta. */
+    public function savecredential()
+    {
+        $session = \Config\Services::session();
+        if ($session->get('user') === NULL) return $this->response->setStatusCode(403)->setJSON(['ok' => false, 'msg' => 'neautentificat']);
+        $src  = $_POST['source'] ?? '';
+        if (!in_array($src, ['distributie', 'voltapp', 'apih'], true)) return $this->response->setJSON(['ok' => false, 'msg' => 'serviciu invalid']);
+        $base = trim((string)($_POST['base_url'] ?? ''));
+        $user = trim((string)($_POST['username'] ?? ''));
+        $key  = trim((string)($_POST['api_key'] ?? ''));
+        $by   = (string)$session->get('user');
+        $db   = $this->db();
+
+        if ($key === '') {
+            // nu suprascrie cheia daca nu s-a introdus una noua
+            $db->query("UPDATE sync_credentials SET base_url=?, username=?, updated_at=NOW(), updated_by=? WHERE source=?", [$base, $user, $by, $src]);
+        } else {
+            $db->query("UPDATE sync_credentials SET base_url=?, username=?, api_key=?, updated_at=NOW(), updated_by=? WHERE source=?", [$base, $user, $key, $by, $src]);
+        }
+        return $this->response->setJSON(['ok' => true, 'msg' => 'Salvat. Joburile vor folosi noile valori de la următoarea rulare.']);
+    }
+
+    /** Testeaza o credentiala (valorile introduse in formular daca exista, altfel cele din DB). Read-only. */
+    public function testcredential()
+    {
+        $session = \Config\Services::session();
+        if ($session->get('user') === NULL) return $this->response->setStatusCode(403)->setJSON(['ok' => false, 'msg' => 'neautentificat']);
+        $src  = $_POST['source'] ?? '';
+        if (!in_array($src, ['distributie', 'voltapp', 'apih'], true)) return $this->response->setJSON(['ok' => false, 'msg' => 'serviciu invalid']);
+
+        $row  = $this->db()->query("SELECT base_url,username,api_key FROM sync_credentials WHERE source=?", [$src])->getRowArray() ?: [];
+        $base = trim((string)($_POST['base_url'] ?? '')) ?: (string)($row['base_url'] ?? '');
+        $user = trim((string)($_POST['username'] ?? '')) ?: (string)($row['username'] ?? '');
+        $key  = trim((string)($_POST['api_key']  ?? '')) ?: (string)($row['api_key']  ?? '');
+
+        if ($key === '' && $src !== 'apih')
+            return $this->response->setJSON(['ok' => false, 'msg' => 'Fără cheie în DB — introdu cheia în câmp pentru a testa (fișierul 0600 nu e citibil din web).']);
+
+        try {
+            if ($src === 'distributie') {
+                [$code, $body] = $this->httpGet(rtrim($base, '/') . '/health', ['X-Api-Key: ' . $key]);
+                $ok = ($code === 200 && stripos((string)$body, 'ok') !== false);
+                return $this->response->setJSON(['ok' => $ok, 'msg' => $ok ? "OK (HTTP 200)" : "Eșuat (HTTP $code): " . substr((string)$body, 0, 120)]);
+            }
+            if ($src === 'voltapp') {
+                $payload = json_encode(['batchId' => 'test-cheie', 'readings' => [], 'dryRun' => true]);
+                [$code, $body] = $this->httpPost(rtrim($base, '/') . '/v1/readings', ['x-api-key: ' . $key, 'Content-Type: application/json'], $payload);
+                $ok = in_array($code, [200, 202], true);
+                return $this->response->setJSON(['ok' => $ok, 'msg' => $ok ? "OK (HTTP $code)" : "Eșuat (HTTP $code): " . substr((string)$body, 0, 120)]);
+            }
+            // apih: basic-auth embedded in URL
+            $p = parse_url($base);
+            $url = ($p['scheme'] ?? 'https') . '://' . rawurlencode($user) . ':' . rawurlencode($key) . '@' . ($p['host'] ?? '') . ($p['path'] ?? '');
+            [$code, $body] = $this->httpGet($url, []);
+            $ok = ($code >= 200 && $code < 400);
+            return $this->response->setJSON(['ok' => $ok, 'msg' => $ok ? "OK (HTTP $code)" : "Eșuat (HTTP $code)"]);
+        } catch (\Throwable $e) {
+            return $this->response->setJSON(['ok' => false, 'msg' => 'Eroare: ' . $e->getMessage()]);
+        }
+    }
+
+    private function httpGet($url, $headers)
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => false, CURLOPT_HTTPHEADER => $headers]);
+        $b = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        return [(int)$code, $b];
+    }
+
+    private function httpPost($url, $headers, $body)
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body, CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => false, CURLOPT_HTTPHEADER => $headers]);
+        $b = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        return [(int)$code, $b];
+    }
 }

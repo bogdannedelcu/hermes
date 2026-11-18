@@ -125,6 +125,13 @@
   </table>
 </div>
 
+<hr class="my-3">
+<div class="mb-3">
+  <h6 class="mb-2"><i class="fa-solid fa-key me-1 text-secondary"></i> Chei API
+    <a href="#" class="small ms-2" onclick="credLoad();return false;"><i class="fa-solid fa-rotate"></i> reîncarcă</a></h6>
+  <div id="apiCreds" class="small text-muted">se încarcă…</div>
+</div>
+
 <div class="modal fade" id="infoModal" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
   <div class="modal-header py-2"><h6 class="modal-title" id="infoTitle"></h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
   <div class="modal-body" id="infoBody"></div></div></div></div>
@@ -157,6 +164,17 @@ function runImport(which){
     .then(r=>r.json()).then(j=>{ alert(j.msg); if(j.ok) setTimeout(function(){location.reload();}, 2000); })
     .catch(function(){ alert('Eroare la lansare.'); });
 }
+function credLoad(){ fetch('<?= site_url('sincronizari/credentials') ?>').then(r=>r.text()).then(t=>{document.getElementById('apiCreds').innerHTML=t;}); }
+function credRow(src){ return document.querySelector('#apiCreds tr[data-src="'+src+'"]'); }
+function credVals(src){ var r=credRow(src); return {source:src, base_url:r.querySelector('.cr-base').value, username:r.querySelector('.cr-user').value, api_key:r.querySelector('.cr-key').value}; }
+function credSet(src,msg,ok){ var el=credRow(src).querySelector('.cr-result'); el.textContent=msg; el.className='cr-result small ms-1 '+(ok?'text-success':'text-danger'); }
+function credTest(src,btn){ credSet(src,'se testează…',true); var b=new URLSearchParams(credVals(src));
+  fetch('<?= site_url('sincronizari/testcredential') ?>',{method:'POST',body:b}).then(r=>r.json())
+    .then(j=>credSet(src,(j.ok?'✓ ':'✗ ')+j.msg,j.ok)).catch(()=>credSet(src,'eroare rețea',false)); }
+function credSave(src,btn){ if(!confirm('Salvez cheia pentru '+src+'?')) return; var b=new URLSearchParams(credVals(src));
+  fetch('<?= site_url('sincronizari/savecredential') ?>',{method:'POST',body:b}).then(r=>r.json())
+    .then(j=>{credSet(src,(j.ok?'✓ ':'✗ ')+j.msg,j.ok); if(j.ok) setTimeout(credLoad,1200);}).catch(()=>credSet(src,'eroare rețea',false)); }
+credLoad();
 </script>
 
 <?php require_once('footer.php'); ?>

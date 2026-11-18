@@ -4,7 +4,37 @@
  * Change detection via content-hash stored in `sync_state` (no updated_at on app tables).
  */
 
-function cfg() { static $c; return $c ?: ($c = require __DIR__ . '/config.php'); }
+function cfg() {
+    static $c;
+    if ($c) return $c;
+    $c = require __DIR__ . '/config.php';
+    // Overlay credentiale API din tabela `sync_credentials` (editabile din UI Sincronizari).
+    // Best-effort: lipsa tabela/rand sau valoare goala -> ramane din fisier/config (fallback).
+    // NU atinge niciodata 'db'. db() cheama cfg() dar $c e deja setat -> fara recursie.
+    try {
+        $m = db();
+        if ($r = @$m->query("SELECT source, base_url, username, api_key FROM sync_credentials")) {
+            while ($row = $r->fetch_assoc()) {
+                $src  = $row['source'];
+                $base = trim((string)($row['base_url'] ?? ''));
+                $user = trim((string)($row['username'] ?? ''));
+                $key  = trim((string)($row['api_key'] ?? ''));
+                if ($src === 'distributie' || $src === 'voltapp') {
+                    if ($base !== '') $c[$src]['base'] = $base;
+                    if ($key  !== '') $c[$src]['api_key'] = $key;
+                } elseif ($src === 'apih') {
+                    if ($base !== '' && $user !== '' && $key !== '') {
+                        $p = parse_url($base);
+                        if (!empty($p['host'])) {
+                            $c['apih']['url'] = ($p['scheme'] ?? 'https').'://'.rawurlencode($user).':'.rawurlencode($key).'@'.$p['host'].($p['path'] ?? '');
+                        }
+                    }
+                }
+            }
+        }
+    } catch (\Throwable $e) { /* fallback la fisier/config */ }
+    return $c;
+}
 
 function db() {
     static $m;
