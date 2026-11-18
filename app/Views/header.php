@@ -226,6 +226,7 @@
 				<li><a class="dropdown-item it-r" href="<?php echo site_url('export/raport_consumlunar')?>">Raport Consum Lunar</a></li>
 				<li><hr class="dropdown-divider"></li>
 				<li><a class="dropdown-item it-r" href="<?php echo site_url('sincronizari')?>">Sincronizari</a></li>
+				<li><a class="dropdown-item it-r" href="<?php echo site_url('CheiApi')?>">Chei API</a></li>
 				<li><hr class="dropdown-divider"></li>
 				<li><a class="dropdown-item it-r" href="<?php echo site_url('buysell/pandl')?>">Dezechilibru</a></li>
 				<li><a class="dropdown-item it-r" href="<?php echo site_url('buysell/monthly')?>">Balanta Lunara</a></li>	

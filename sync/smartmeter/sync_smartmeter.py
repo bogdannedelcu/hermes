@@ -107,14 +107,28 @@ with conn.cursor() as cur:
         POD2CURVE[pod] = (int(cid), int(custid) if custid is not None else None)
 log(f'mapare 1:1: {len(POD2CURVE)} PODuri | interval [{a.dfrom}..{a.dto}] env={a.env} {"(DRY)" if a.dry else ""}')
 
-# --- Kafka ---
-sec, ck = {}, None
-for raw in open(os.path.expanduser('~/.smartmeter/kafka_credentiale.txt'), encoding='utf-8'):
-    s = raw.rstrip('\n')
-    if s.strip() in ('PRE-PROD', 'PROD'): ck = s.strip(); sec[ck] = {}; continue
-    if ck and ':' in s:
-        k, v = s.split(':', 1); sec[ck][k.strip()] = v.strip()
-c = sec[a.env]
+# --- Kafka credentials: DB (sync_credentials source='retele') cu fallback la fisier ---
+c = None
+try:
+    with conn.cursor() as cur:
+        cur.execute("SELECT base_url, username, api_key, extra FROM sync_credentials WHERE source='retele'")
+        row = cur.fetchone()
+    if row and row[0] and row[1] and row[2]:
+        ex = json.loads(row[3]) if row[3] else {}
+        c = {'Host': row[0], 'User': row[1], 'Password': row[2],
+             'Consumer Group': ex.get('group', ''), 'Topics': ex.get('topics', '')}
+        log('kafka creds: din DB (sync_credentials)')
+except Exception as e:
+    log(f'kafka creds DB fail ({e}), fallback fisier'); c = None
+if c is None:
+    sec, ck = {}, None
+    for raw in open(os.path.expanduser('~/.smartmeter/kafka_credentiale.txt'), encoding='utf-8'):
+        s = raw.rstrip('\n')
+        if s.strip() in ('PRE-PROD', 'PROD'): ck = s.strip(); sec[ck] = {}; continue
+        if ck and ':' in s:
+            k, v = s.split(':', 1); sec[ck][k.strip()] = v.strip()
+    c = sec[a.env]
+    log('kafka creds: din fisier')
 topic = [t.strip() for t in c['Topics'].split(';') if 'lpo' in t][0]
 consumer = Consumer({'bootstrap.servers': c['Host'], 'security.protocol': 'SASL_SSL',
     'sasl.mechanisms': 'SCRAM-SHA-512', 'sasl.username': c['User'], 'sasl.password': c['Password'],
