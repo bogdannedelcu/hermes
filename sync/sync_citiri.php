@@ -65,6 +65,10 @@ foreach ($tasks as [$cid, $year, $m]) {
     while ($x = $rs->fetch_assoc()) $byPod[$x['pod']][] = [$x['reading_datetime'], (float)$x['reading_ea']];
 
     foreach ($byPod as $pod => $series) {
+        // PHP converteste cheile de array pur-numerice in int -> aici $pod ar fi int pt PODurile 5940...
+        // La json_encode ar iesi ca NUMAR, iar VoltApp pierde ultimele cifre (18 cifre nu incap in double JS)
+        // => POD trimis obligatoriu ca STRING.
+        $pod = (string)$pod;
         // dedup pe timestamp UTC: in zilele cu schimbare de ora (DST) ro_to_utc_z poate produce
         // acelasi timestamp pt 2 sloturi locale -> VoltApp respinge DUPLICATE_KEY. Pastram ultimul.
         $rowsByTs = [];
