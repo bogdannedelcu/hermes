@@ -295,6 +295,7 @@ class ImportConsumptions extends BaseController
 				if (is_uploaded_file($filePath)) {
 					$destFile = $saveDir.'/'. $files['name'][$index];
 					move_uploaded_file($filePath, $destFile);
+					$archiveMsg = '';
 					try {
 						$result['msg'] = $this->importFile($destFile);
 						$result['type'] = 'info';
@@ -304,10 +305,12 @@ class ImportConsumptions extends BaseController
 						log_message('error',$e->getTraceAsString());
 						$result['msg'] = ' Eroare, este '.$files['name'][$index].' fisierul corect?';
 						$result['type'] = 'error';
+						$archiveMsg = $e->getMessage(); // in arhiva punem cauza reala; clientul primeste mesajul generic
 					}
 
 					// arhiveaza fisierul incarcat (orice extensie) inainte de stergere
-					$this->archiveImport($destFile, $files['name'][$index], (($result['type'] ?? 'info') === 'error' ? 'ERR' : 'OK'), $result['msg'] ?? '');
+					$logMsg = ($archiveMsg !== '' ? $archiveMsg.' | ' : '').($result['msg'] ?? '');
+					$this->archiveImport($destFile, $files['name'][$index], (($result['type'] ?? 'info') === 'error' ? 'ERR' : 'OK'), $logMsg);
 
 					echo json_encode($result);
 					unlink($destFile);
