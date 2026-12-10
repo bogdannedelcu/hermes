@@ -424,6 +424,9 @@ class ImportConsumptions extends BaseController
 					case 'OLTENIA':
 						$result = $this->import_OLTENIA($file);
 					break;
+					case 'OLTENIA_ANEXA3':
+						$result = $this->import_OLTENIA_anexa3_xlsx($file);
+					break;
 					default:
 						$result = -110;
 				}			
@@ -487,6 +490,19 @@ class ImportConsumptions extends BaseController
 		$spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($fileName);
         
         $sheet = $spreadsheet->getSheet(0); //$spreadsheet->getActiveSheet();
+
+		// ANEXA3 xlsx (decontare DEO): DEO a inceput sa trimita decontarea si ca .xlsx (nov 2026).
+		// Are exact acelasi header ca CSV-ul ANEXA3 -> ruta dedicata, altfel ajunge la
+		// import_OLTENIA (formatul vechi PV_) si pica pe coloana Distribuitor.
+		$lastCol = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($sheet->getHighestColumn());
+		$header = '';
+		for ($c = 1; $c <= $lastCol; $c++)
+			$header .= '|'.(string)$sheet->getCellByColumnAndRow($c, 1)->getValue();
+		if (stripos($header,'Distribuitor') !== false
+			&& stripos($header,'ID Curba orara agregata') !== false
+			&& stripos($header,'Total cantitate energie activa') !== false)
+			return 'OLTENIA_ANEXA3';
+
 		$distributor_name = $sheet->getCellByColumnAndRow(1, 2)->getValue();
 		if(empty($distributor_name))
 			$distributor_name = $sheet->getCellByColumnAndRow(2, 2)->getValue();
@@ -3165,6 +3181,78 @@ class ImportConsumptions extends BaseController
 		$affected_cleanup = $this->importConsumptionsModel->import_cleanup_xlsx();
 
 		return ['rows'=>$rowCount,'imported'=>$affected,'cleanup'=>$affected_cleanup,'cleanup_dup'=>$cleanup_dup,'fileInfo'=>$file_info];
+	}
+
+	/**
+	 * Decontare DEO in XLSX cu layout ANEXA3 (noiembrie 2026 - DEO livreaza decontarea
+	 * si ca .xlsx, nu doar CSV). Header-ul e identic cu CSV-ul ANEXA3, deci convertim
+	 * foaia intr-un CSV temporar (datele in d.m.Y, restul valorilor ca text) si refolosim
+	 * parserul header-driven import_OLTENIA_csv. Asa cele doua formate raman sincronizate.
+	 */
+	public function import_OLTENIA_anexa3_xlsx($fileName)
+	{
+		$spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($fileName);
+		$sheet = $spreadsheet->getSheet(0);
+		$lastCol = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($sheet->getHighestColumn());
+		$lastRow = $sheet->getHighestRow();
+
+		$tmp = WRITEPATH.'uploads/anexa3_'.date('YmdHis').'_'.bin2hex(random_bytes(4)).'.csv';
+		$out = @fopen($tmp, 'w');
+		if (!$out) return -110;
+
+		// Coloanele-cod sunt zero-padded in CSV (DEO le exporta ca text), dar in xlsx
+		// sunt numere cu format General -> zerourile din fata se pierd. Le reconstituim
+		// ca sa fie identice cu importul CSV (consumption_location_id etc. sunt chei de potrivire).
+		$padCols = [
+			'Cod Client final' => 10,
+			'Numar contract de distributie' => 10,
+			'Loc de consum' => 10,
+			'ID Curba orara agregata' => 10,
+			'CodBP furn' => 10,
+			'Cod cons.final' => 10,
+			'Instalatie' => 10,
+			'NrOficAgr' => 16,
+			'Serie contor' => 8,
+		];
+		$headers = [];
+		for ($c = 1; $c <= $lastCol; $c++)
+			$headers[$c] = trim((string)$sheet->getCellByColumnAndRow($c, 1)->getValue());
+
+		for ($r = 1; $r <= $lastRow; $r++)
+		{
+			$cells = [];
+			for ($c = 1; $c <= $lastCol; $c++)
+			{
+				$cell = $sheet->getCellByColumnAndRow($c, $r);
+				$v = $cell->getValue();
+				if ($v instanceof \DateTimeInterface)
+					$v = $v->format('d.m.Y');
+				elseif (is_numeric($v) && \PhpOffice\PhpSpreadsheet\Shared\Date::isDateTime($cell))
+					$v = \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject($v)->format('d.m.Y');
+				elseif (is_bool($v))
+					$v = $v ? 'TRUE' : 'FALSE';
+				elseif ($v === null)
+					$v = '';
+
+				if (isset($padCols[$headers[$c]]) && ctype_digit((string)$v)
+					&& strlen((string)$v) < $padCols[$headers[$c]])
+					$v = str_pad((string)$v, $padCols[$headers[$c]], '0', STR_PAD_LEFT);
+
+				$cells[] = str_replace([';', "\r", "\n"], [' ', ' ', ' '], (string)$v);
+			}
+			fwrite($out, implode(';', $cells)."\n");
+		}
+		fclose($out);
+
+		try {
+			$result = $this->import_OLTENIA_csv($tmp);
+		} finally {
+			@unlink($tmp);
+		}
+
+		if (is_array($result))
+			$result['fileInfo'] = 'Fisier decontare (ANEXA3 XLSX)';
+		return $result;
 	}
 
 	private function get_readings_dates_re($str)
